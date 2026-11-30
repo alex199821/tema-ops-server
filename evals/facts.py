@@ -53,6 +53,33 @@ WOLT_SANDWICHES = """('ქათმის როლი', 'სოკოს რო
 # Store: every product of the food group except the salads and fries (incopos/glossary.md)
 STORE_SANDWICH = ("g.name IN ('მზა პროდუქცია', 'სენდვიჩები') AND p.name NOT IN "
                   "('ცეზარი', 'ბერძნული', 'ტუნა', 'ფრი', 'აჯიკის დანამატი', 'სიროფი 0,030', 'აჯიკა კონტეინერით')")
+# Sanapiro (branch 1), one row per day: store sales and Wolt sales (a day without one has 0 for it)
+SANAPIRO_DAYS = f"""days AS (
+  SELECT d, SUM(store) AS store, SUM(wolt) AS wolt FROM (
+    SELECT s.paid_at::date AS d, l.quantity * l.price AS store, 0 AS wolt
+    FROM incopos.sales s JOIN incopos.sale_lines l ON l.branch_id = s.branch_id AND l.sale_id = s.id
+    WHERE s.branch_id = 1
+    UNION ALL
+    SELECT o.received_at::date, 0, o.total_gross FROM {WOLT}
+    WHERE b.id = 1 AND o.status = 'DELIVERED') x
+  GROUP BY d)"""
+
+def month_columns(m, first, last, days, wolt_days):
+    # One month of Sanapiro: store, Wolt and both, in GEL and per day
+    span = f"d BETWEEN '{first}' AND '{last}'"
+    return f"""SUM(store) FILTER (WHERE {span}) AS store_{m}_gel,
+       ROUND(SUM(store) FILTER (WHERE {span}) / {days}, 2) AS store_{m}_daily,
+       SUM(wolt) FILTER (WHERE {span}) AS wolt_{m}_gel,
+       ROUND(SUM(wolt) FILTER (WHERE {span}) / {wolt_days}, 2) AS wolt_{m}_daily,
+       SUM(store + wolt) FILTER (WHERE {span}) AS total_{m}_gel,
+       ROUND(SUM(store) FILTER (WHERE {span}) / {days} + SUM(wolt) FILTER (WHERE {span}) / {wolt_days}, 2) AS total_{m}_daily"""
+
+
+# Aug–Nov 2026 (to 24 Nov). Wolt starts on 10 Aug: 22 days in August
+SANAPIRO_MONTHS = ",\n       ".join(month_columns(*m) for m in (
+    ("aug", "2026-08-01", "2026-08-31", 31, 22), ("sep", "2026-09-01", "2026-09-30", 30, 30),
+    ("oct", "2026-10-01", "2026-10-31", 31, 31), ("nov", "2026-11-01", "2026-11-24", 24, 24)))
+
 # In the store group ყავა but not coffee
 NOT_COFFEE = "('ჩაი', 'ცხელი შოკოლადი', 'ორმაგი ცხელი შოკოლადი', 'ცივი მაჩა', 'მაჩა ლატე', 'პოდი')"
 # Every store chicken sandwich: single, double, and both in lavash (incopos/glossary.md)
@@ -196,62 +223,123 @@ GROUP BY 1 ORDER BY 1""",
                   "sanapiro_oct_daily", "sanapiro_nov_daily"]},
 
     {"n": 11, "question": "how would you say overall multiple month dynamic of sanapiro up to 24 November 2026?",
+     # Store + Wolt. The store has data from 13 Mar 2025, Wolt from 10 Aug 2026. Per day: the store per
+     # calendar day, Wolt per day it had data (22 in August); a month's total per day = the two added.
      "sql": f"""
-WITH m AS (SELECT o.total_gross, o.received_at::date AS d FROM {WOLT}
-           WHERE b.name = 'სანაპირო' AND o.status = 'DELIVERED' AND o.received_at::date <= '2026-11-24')
-SELECT SUM(total_gross) FILTER (WHERE d BETWEEN '2026-08-01' AND '2026-08-31') AS aug_gel,
-       ROUND(SUM(total_gross) FILTER (WHERE d BETWEEN '2026-08-01' AND '2026-08-31') / 22, 2) AS aug_daily,
-       SUM(total_gross) FILTER (WHERE d BETWEEN '2026-09-01' AND '2026-09-30') AS sep_gel,
-       ROUND(SUM(total_gross) FILTER (WHERE d BETWEEN '2026-09-01' AND '2026-09-30') / 30, 2) AS sep_daily,
-       SUM(total_gross) FILTER (WHERE d BETWEEN '2026-10-01' AND '2026-10-31') AS oct_gel,
-       ROUND(SUM(total_gross) FILTER (WHERE d BETWEEN '2026-10-01' AND '2026-10-31') / 31, 2) AS oct_daily,
-       SUM(total_gross) FILTER (WHERE d BETWEEN '2026-11-01' AND '2026-11-24') AS nov_gel,
-       ROUND(SUM(total_gross) FILTER (WHERE d BETWEEN '2026-11-01' AND '2026-11-24') / 24, 2) AS nov_daily,
-       MIN(d) AS first_day
-FROM m""",
-     # August has 22 days of data (Wolt starts on 10 Aug), November 24: compare per day, not per month
-     "required": [["aug_gel", "aug_daily"], ["sep_gel", "sep_daily"], ["oct_gel", "oct_daily"], ["nov_gel", "nov_daily"]],
-     "optional": []},
+WITH {SANAPIRO_DAYS}
+SELECT {SANAPIRO_MONTHS},
+       ROUND(SUM(store) FILTER (WHERE d BETWEEN '2025-03-13' AND '2025-03-31') / 19, 2) AS store_mar2025_daily,
+       ROUND(SUM(store) FILTER (WHERE d BETWEEN '2025-11-01' AND '2025-11-30') / 30, 2) AS store_nov2025_daily
+FROM days WHERE d <= '2026-11-24'""",
+     "table": f"""
+WITH {SANAPIRO_DAYS}
+SELECT date_trunc('month', d)::date AS month, COUNT(*) FILTER (WHERE store > 0) AS store_days,
+       ROUND(SUM(store) / NULLIF(COUNT(*) FILTER (WHERE store > 0), 0)) AS store_per_day,
+       COUNT(*) FILTER (WHERE wolt > 0) AS wolt_days, ROUND(SUM(wolt) / NULLIF(COUNT(*) FILTER (WHERE wolt > 0), 0)) AS wolt_per_day
+FROM days WHERE d <= '2026-11-24' GROUP BY 1 ORDER BY 1""",
+     # Both channels must be there for the latest month, and at least one earlier point to show a dynamic
+     "required": [["store_nov_gel", "store_nov_daily", "total_nov_gel", "total_nov_daily"],
+                  ["wolt_nov_gel", "wolt_nov_daily", "total_nov_gel", "total_nov_daily"],
+                  ["store_oct_gel", "store_oct_daily", "total_oct_gel", "total_oct_daily",
+                   "store_sep_gel", "store_sep_daily", "total_sep_gel", "total_sep_daily",
+                   "store_aug_daily", "store_mar2025_daily", "store_nov2025_daily"]],
+     "optional": ["wolt_oct_daily", "wolt_sep_daily", "wolt_aug_daily", "total_aug_daily"]},
 
     {"n": 12, "question": "how much did sanapiro sales fall when dolabauri opened? can you make bit of analysis of this (data up to 24 November 2026)",
+     # Store + Wolt. Dolabauri (the new café) opened on 3 Sep 2026, its Wolt on 7 Sep; Ivertubani opened
+     # on 2 Nov. Before = 4 weeks to 2 Sep (Wolt only from 10 Aug: 24 days); after = 4 weeks from 4 Sep, and
+     # up to 1 Nov (before Ivertubani). 2025: the same weeks a year earlier (364 days back), store only.
      "sql": f"""
-WITH s AS (SELECT o.total_gross, o.received_at::date AS d FROM {WOLT}
-           WHERE b.name = 'სანაპირო' AND o.status = 'DELIVERED')
-SELECT (SELECT MIN(o.received_at::date) FROM {WOLT} WHERE b.name = 'დოლაბაური') AS dolabauri_first_day,
-       ROUND(SUM(total_gross) FILTER (WHERE d BETWEEN '2026-08-10' AND '2026-09-06') / 28, 2) AS before_daily,
-       ROUND(SUM(total_gross) FILTER (WHERE d BETWEEN '2026-09-07' AND '2026-10-04') / 28, 2) AS after_4_weeks_daily,
-       ROUND(SUM(total_gross) FILTER (WHERE d BETWEEN '2026-09-07' AND '2026-11-24') / 79, 2) AS after_all_daily,
-       ROUND(100 * (SUM(total_gross) FILTER (WHERE d BETWEEN '2026-09-07' AND '2026-10-04') /
-                    SUM(total_gross) FILTER (WHERE d BETWEEN '2026-08-10' AND '2026-09-06') - 1), 1) AS change_4_weeks_pct,
-       ROUND(100 * ((SUM(total_gross) FILTER (WHERE d BETWEEN '2026-09-07' AND '2026-11-24') / 79) /
-                    (SUM(total_gross) FILTER (WHERE d BETWEEN '2026-08-10' AND '2026-09-06') / 28) - 1), 1) AS change_all_pct
-FROM s""",
-     "required": [["before_daily"], ["after_4_weeks_daily", "after_all_daily"]],
-     "optional": ["change_4_weeks_pct", "change_all_pct"]},
+WITH {SANAPIRO_DAYS},
+x AS (SELECT SUM(store) FILTER (WHERE d BETWEEN '2026-08-06' AND '2026-09-02') / 28 AS sb,
+             SUM(wolt) FILTER (WHERE d BETWEEN '2026-08-10' AND '2026-09-02') / 24 AS wb,
+             SUM(store) FILTER (WHERE d BETWEEN '2026-09-04' AND '2026-10-01') / 28 AS sa,
+             SUM(wolt) FILTER (WHERE d BETWEEN '2026-09-04' AND '2026-10-01') / 28 AS wa,
+             SUM(store) FILTER (WHERE d BETWEEN '2026-09-04' AND '2026-11-01') / 59 AS sn,
+             SUM(wolt) FILTER (WHERE d BETWEEN '2026-09-04' AND '2026-11-01') / 59 AS wn,
+             SUM(store) FILTER (WHERE d BETWEEN '2025-08-07' AND '2025-09-03') / 28 AS sb25,
+             SUM(store) FILTER (WHERE d BETWEEN '2025-09-05' AND '2025-10-02') / 28 AS sa25
+      FROM days)
+SELECT '2026-09-03' AS dolabauri_opened,
+       ROUND(sb, 2) AS store_before_daily, ROUND(wb, 2) AS wolt_before_daily, ROUND(sb + wb, 2) AS total_before_daily,
+       ROUND(sa, 2) AS store_after_4w_daily, ROUND(wa, 2) AS wolt_after_4w_daily, ROUND(sa + wa, 2) AS total_after_4w_daily,
+       ROUND(sn, 2) AS store_after_to_nov1_daily, ROUND(wn, 2) AS wolt_after_to_nov1_daily,
+       ROUND(sn + wn, 2) AS total_after_to_nov1_daily,
+       ROUND(100 * (sa / sb - 1), 1) AS store_4w_pct, ROUND(100 * (wa / wb - 1), 1) AS wolt_4w_pct,
+       ROUND(100 * ((sa + wa) / (sb + wb) - 1), 1) AS total_4w_pct,
+       ROUND(100 * (sn / sb - 1), 1) AS store_to_nov1_pct, ROUND(100 * (wn / wb - 1), 1) AS wolt_to_nov1_pct,
+       ROUND(100 * ((sn + wn) / (sb + wb) - 1), 1) AS total_to_nov1_pct,
+       ROUND(100 * (sa25 / sb25 - 1), 1) AS store_2025_same_weeks_pct
+FROM x""",
+     # Open-ended: every fair answer picks its own before/after weeks, so exact numbers rarely match.
+     # Read it against these: does it cover store AND Wolt, and say what the change was?
+     "required": [],
+     "optional": ["store_before_daily", "wolt_before_daily", "total_before_daily", "store_after_4w_daily",
+                  "wolt_after_4w_daily", "total_after_4w_daily", "store_4w_pct", "wolt_4w_pct", "total_4w_pct",
+                  "store_2025_same_weeks_pct"],
+     "checklist": {
+         "must": ["Covers both Sanapiro's in-store sales and its Wolt sales (separately or as their total).",
+                  "Says that Sanapiro's sales did not fall overall after Dolabauri opened (store about "
+                  "+{store_4w_pct}%, both together about +{total_4w_pct}% in the 4 weeks after). Other fair "
+                  "before/after weeks are fine if they show the same direction.",
+                  "Notes a sign that Dolabauri may still have cost Sanapiro something: its growth was weaker than "
+                  "the usual autumn growth (the same weeks of 2025: store +{store_2025_same_weeks_pct}%), and/or "
+                  "its Wolt sales went down (about {wolt_to_nov1_pct}% up to 1 Nov)."],
+         "must_not": ["States as a firm conclusion that Dolabauri had no effect on Sanapiro at all (e.g. 'no "
+                      "cannibalisation') without any of the signs above."]}},
 
     {"n": 13, "question": "შეადარე 2026 წლის 20 ნოემბრის პარასკევი წინა 4 პარასკევთან, როგორი მაჩვენბკები გვაქ",
+     # Ivertubani opened on 2 Nov (Wolt on 11 Nov): it's in 20 Nov but missing from the October Fridays.
+     # So the all-branch total hides how the 3 old branches did: compare those like with like (old3_*).
      "sql": f"""
 WITH f AS (SELECT d::date AS d FROM generate_series('2026-10-23'::date, '2026-11-20', '7 days') d),
-     w AS (SELECT o.received_at::date AS d, SUM(o.total_gross) AS gel FROM {WOLT}
-           WHERE o.status = 'DELIVERED' AND o.received_at::date IN (SELECT d FROM f) GROUP BY 1),
-     st AS (SELECT s.paid_at::date AS d, SUM(l.quantity * l.price) AS gel FROM {STORE}
-            WHERE s.paid_at::date IN (SELECT d FROM f) GROUP BY 1),
-     t AS (SELECT f.d, w.gel AS wolt, st.gel AS store, w.gel + st.gel AS total
-           FROM f JOIN w USING (d) JOIN st USING (d))
-SELECT (SELECT wolt FROM t WHERE d = '2026-11-20') AS fri20_wolt,
-       (SELECT store FROM t WHERE d = '2026-11-20') AS fri20_store,
-       (SELECT total FROM t WHERE d = '2026-11-20') AS fri20_total,
-       (SELECT ROUND(AVG(wolt), 2) FROM t WHERE d < '2026-11-20') AS prev4_avg_wolt,
-       (SELECT ROUND(AVG(total), 2) FROM t WHERE d < '2026-11-20') AS prev4_avg_total""",
+     w AS (SELECT o.received_at::date AS d, b.id AS branch, SUM(o.total_gross) AS gel FROM {WOLT}
+           WHERE o.status = 'DELIVERED' AND o.received_at::date IN (SELECT d FROM f) GROUP BY 1, 2),
+     st AS (SELECT s.paid_at::date AS d, s.branch_id AS branch, SUM(l.quantity * l.price) AS gel
+            FROM incopos.sales s JOIN incopos.sale_lines l ON l.branch_id = s.branch_id AND l.sale_id = s.id
+            WHERE s.paid_at::date IN (SELECT d FROM f) GROUP BY 1, 2),
+     t AS (SELECT f.d,
+                  (SELECT COALESCE(SUM(gel), 0) FROM w WHERE w.d = f.d) AS wolt,
+                  (SELECT COALESCE(SUM(gel), 0) FROM st WHERE st.d = f.d) AS store,
+                  (SELECT COALESCE(SUM(gel), 0) FROM w WHERE w.d = f.d AND branch IN (1, 2, 3)) AS old3_wolt,
+                  (SELECT COALESCE(SUM(gel), 0) FROM st WHERE st.d = f.d AND branch IN (1, 2, 3)) AS old3_store
+           FROM f),
+     a AS (SELECT AVG(wolt) AS wolt, AVG(store) AS store, AVG(wolt + store) AS total,
+                  AVG(old3_wolt) AS o3w, AVG(old3_store) AS o3s, AVG(old3_wolt + old3_store) AS o3t
+           FROM t WHERE d < '2026-11-20'),
+     n AS (SELECT * FROM t WHERE d = '2026-11-20')
+SELECT n.wolt AS fri20_wolt, n.store AS fri20_store, n.wolt + n.store AS fri20_total,
+       ROUND(a.wolt, 2) AS prev4_avg_wolt, ROUND(a.total, 2) AS prev4_avg_total,
+       ROUND(100 * ((n.wolt + n.store) / a.total - 1), 1) AS total_change_pct,
+       n.old3_wolt + n.old3_store AS old3_fri20_total, ROUND(a.o3t, 2) AS old3_prev4_avg_total,
+       ROUND(100 * ((n.old3_wolt + n.old3_store) / a.o3t - 1), 1) AS old3_change_pct,
+       n.old3_store AS old3_fri20_store, ROUND(a.o3s, 2) AS old3_prev4_avg_store,
+       ROUND(100 * (n.old3_store / a.o3s - 1), 1) AS old3_store_change_pct,
+       n.old3_wolt AS old3_fri20_wolt, ROUND(a.o3w, 2) AS old3_prev4_avg_wolt,
+       ROUND(100 * (n.old3_wolt / a.o3w - 1), 1) AS old3_wolt_change_pct,
+       (n.wolt + n.store) - (n.old3_wolt + n.old3_store) AS ivertubani_fri20
+FROM n, a""",
      "table": f"""
-SELECT f.d AS friday, w.gel AS wolt, st.gel AS store, w.gel + st.gel AS total
-FROM (SELECT d::date AS d FROM generate_series('2026-10-23'::date, '2026-11-20', '7 days') d) f
-JOIN (SELECT o.received_at::date AS d, SUM(o.total_gross) AS gel FROM {WOLT}
-      WHERE o.status = 'DELIVERED' GROUP BY 1) w USING (d)
-JOIN (SELECT s.paid_at::date AS d, SUM(l.quantity * l.price) AS gel FROM {STORE} GROUP BY 1) st USING (d)
-ORDER BY 1""",
-     "required": [["fri20_wolt", "fri20_total"]],
-     "optional": ["fri20_store", "prev4_avg_wolt", "prev4_avg_total"]},
+WITH f AS (SELECT d::date AS d FROM generate_series('2026-10-23'::date, '2026-11-20', '7 days') d)
+SELECT f.d AS friday, b.name AS branch,
+       (SELECT COALESCE(SUM(l.quantity * l.price), 0) FROM incopos.sales s
+        JOIN incopos.sale_lines l ON l.branch_id = s.branch_id AND l.sale_id = s.id
+        WHERE s.branch_id = b.id AND s.paid_at::date = f.d) AS store,
+       (SELECT COALESCE(SUM(o.total_gross), 0) FROM wolt.orders o JOIN wolt.venues v ON v.id = o.venue_id
+        WHERE v.branch_id = b.id AND o.status = 'DELIVERED' AND o.received_at::date = f.d) AS wolt
+FROM f CROSS JOIN branches b ORDER BY b.id, f.d""",
+     "required": [["fri20_wolt", "fri20_total"], ["old3_fri20_total", "old3_prev4_avg_total", "old3_change_pct"]],
+     "optional": ["fri20_store", "prev4_avg_wolt", "prev4_avg_total", "old3_store_change_pct",
+                  "old3_wolt_change_pct", "ivertubani_fri20"],
+     "checklist": {
+         "must": ["Compares like with like: says that the 3 branches open on all five Fridays (Sanapiro, Lisi, "
+                  "Dolabauri) sold less on 20 Nov than their average of the 4 Fridays before (about "
+                  "{old3_change_pct}%: {old3_fri20_total} vs {old3_prev4_avg_total} GEL), or gives per-branch "
+                  "numbers that show this drop and says it.",
+                  "Explains that Ivertubani is new (opened 2 Nov, Wolt from 11 Nov), so the all-branch total of "
+                  "20 Nov isn't comparable with the earlier Fridays / is held up by the new branch."],
+         "must_not": ["Leaves the reader with the conclusion that 20 Nov was normal or about the same as usual "
+                      "(the all-branch change, about {total_change_pct}%), without correcting it for Ivertubani."]}},
 
     {"n": 14, "question": "რა, რა პროდუქტები იღებენ ყველაზე ცუდ შეფასებებს, ანუ აი რამე კონკრეტულ შეკვეთებს ხო არა ახასიათებთ და რამე კონკრეტულ პროდუქტებს ცუდი შეფასებები. თუნდაც სხვადასხვა ფილიალებში შეხედე და ისე ქენი ეგ. (2026 წლის 24 ნოემბრამდე)",
      "sql": """
@@ -347,7 +435,17 @@ SELECT * FROM r JOIN c USING (week_from) ORDER BY 1""",
      "optional": ["sanapiro_prev4_avg_receipts", "sanapiro_before_receipts", "lisi_before_receipts",
                   "lisi_w1_receipts", "lisi_w2_receipts", "chicken_prev4_avg", "chicken_before", "chicken_w1",
                   "chicken_w2_pct", "double_before", "double_w1", "single_double_before", "single_double_w1",
-                  "chicken_family_before", "chicken_family_w1"]},
+                  "chicken_family_before", "chicken_family_w1"],
+     "checklist": {
+         "must": ["Says whether sales grew meaningfully after 29 Jun at Sanapiro and Lisi, with numbers for the weeks "
+                  "after (receipts or sales), e.g. Sanapiro receipts {sanapiro_w1_receipts} and {sanapiro_w2_receipts} "
+                  "against {sanapiro_before_receipts} the week before.",
+                  "Mentions that the single chicken sandwich (ქათმის სენდვიჩი) at Sanapiro rose after the video, "
+                  "especially in week 2 ({chicken_w2} against {chicken_before} the week before, about "
+                  "+{chicken_w2_pct}%; a similar % against a longer average is fine).",
+                  "Puts the double chicken sandwich next to it: the double fell ({double_w2} in week 2 against "
+                  "{double_before}), so customers may have switched between versions rather than bought more."],
+         "must_not": []}},
 ]
 
 

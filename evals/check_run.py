@@ -9,11 +9,18 @@ For every question it looks for the right numbers in the answer text:
 Finding a number doesn't prove the whole answer is right, and a missing one can be a fair rounding:
 it's a quick first check. Read the answers marked missing or wrong.
 
+A run made with run_evals.py --times N has N answers per question: each is checked, "ok 2, missing 1"
+means 2 of 3 had the numbers. The cost per answer is what LangSmith prices the model calls at.
+
 Usage: uv run python evals/check_run.py <run name> [<run name> ...]
   e.g. uv run python evals/check_run.py flash-3.8 flash-3.7 gemini-4-hydrogen
-  -v   also print every answer that isn't ok
+  -v       also print every answer that isn't ok
+  --judge  also let the AI grader (evals/judge.py) check the questions that have a checklist: costs one
+           model call per answer (graded answers are cached). Needs:
+           uv run --with langchain-google-vertexai --with "anthropic[vertex]" python evals/check_run.py …
 """
 import json
+import os
 import re
 import statistics
 import sys
@@ -72,8 +79,9 @@ def check(n, answer):
 
 
 def normalize(text):
-    # "2,991.50" / "2 991.50" → "2991.50"
-    return re.sub(r"(?<=\d)[,\s ](?=\d{3}(?!\d))", "", text or "")
+    # "2,991.50" / "2 991.50" → "2991.50"; then the Georgian decimal comma: "37 892,50" → "37892.50"
+    text = re.sub(r"(?<=\d)[,\s ](?=\d{3}(?!\d))", "", text or "")
+    return re.sub(r"(?<=\d),(?=\d{1,2}(?!\d))", ".", text)
 
 
 def load_run(client, name):
@@ -89,13 +97,15 @@ def load_run(client, name):
     for r in runs:
         if r.run_type == "llm":
             calls[r.trace_id] += 1
-    answers = {}
+    answers = defaultdict(list)  # question number → its answers (several with run_evals.py --times)
     for r in runs:
         if r.parent_run_id is None and r.reference_example_id in n_of:
             seconds = (r.end_time - r.start_time).total_seconds() if r.end_time else None
-            answers[n_of[r.reference_example_id]] = {
+            cost = getattr(r, "total_cost", None)  # USD, as LangSmith prices the model calls
+            answers[n_of[r.reference_example_id]].append({
                 "answer": normalize((r.outputs or {}).get("answer")), "seconds": seconds, "calls": calls[r.trace_id],
-                "tbilisi_day": (r.start_time + timedelta(hours=4)).date().isoformat()}
+                "cost": float(cost) if cost is not None else None,
+                "tbilisi_day": (r.start_time + timedelta(hours=4)).date().isoformat()})
     return project.name, dataset.name, answers
 
 
@@ -104,37 +114,69 @@ def main():
     verbose = "-v" in sys.argv
     if not names:
         sys.exit(__doc__)
+    judge = None
+    if "--judge" in sys.argv:
+        os.environ["LANGSMITH_PROJECT"] = "tema-ops-judge"  # the grader's calls, apart from the real chats
+        import judge
     client = Client()
     table = {}
     for name in names:
         full, dataset, answers = load_run(client, name)
         print(f"\n=== {full}  (dataset {dataset})")
-        results = {}
+        results = {}  # question number → one (status, detail) per answer
         for n in sorted(FACTS):
-            a = answers.get(n)
-            if a is None:
-                results[n] = ("not run", [])
-            elif dataset != "tema-ops-eval-fixed" and n in RELATIVE and a["tbilisi_day"] != "2026-11-25":
-                results[n] = ("other date", [])  # "yesterday" wasn't 24 Nov for this run
+            tries = answers.get(n, [])
+            if not tries:
+                results[n] = [("not run", [])]
             else:
-                results[n] = check(n, a["answer"])
-            status, detail = results[n]
-            time = f"{a['seconds']:5.1f} s, {a['calls']} calls" if a and a["seconds"] is not None else ""
-            print(f"  #{n:<2} {status:10} {time:20} {'; '.join(detail)}")
-            if verbose and status in ("missing", "wrong") and a:
-                print(f"        answer: {a['answer'][:600]}")
-        done = [a for a in answers.values() if a["seconds"] is not None]
-        ok = sum(1 for s, _ in results.values() if s == "ok")
-        checked = sum(1 for s, _ in results.values() if s in ("ok", "missing", "wrong", "FAILED"))
+                # "yesterday" wasn't 24 Nov for answers of the original set made on another day
+                results[n] = [("other date", []) if dataset != "tema-ops-eval-fixed" and n in RELATIVE
+                              and a["tbilisi_day"] != "2026-11-25" else check(n, a["answer"]) for a in tries]
+            statuses = [s for s, _ in results[n]]
+            status = statuses[0] if len(set(statuses)) == 1 else ", ".join(
+                f"{s} {statuses.count(s)}" for s in dict.fromkeys(statuses))
+            if len(tries) > 1:
+                status += f" (of {len(tries)})"
+            detail = list(dict.fromkeys(d for _, ds in results[n] for d in ds))
+            timed = [a for a in tries if a["seconds"] is not None]
+            time = (f"{statistics.mean(a['seconds'] for a in timed):5.1f} s, "
+                    f"{statistics.mean(a['calls'] for a in timed):.0f} calls") if timed else ""
+            print(f"  #{n:<2} {status:24} {time:20} {'; '.join(detail)}")
+            if verbose:
+                for a, (s, _) in zip(tries, results[n]):
+                    if s in ("missing", "wrong"):
+                        print(f"        answer: {a['answer'][:600]}")
+        everything = [a for tries in answers.values() for a in tries]
+        done = [a for a in everything if a["seconds"] is not None]
+        statuses = [s for rs in results.values() for s, _ in rs]
+        ok = statuses.count("ok")
+        checked = sum(1 for s in statuses if s in ("ok", "missing", "wrong", "FAILED"))
         avg = statistics.mean(a["seconds"] for a in done) if done else 0
         med = statistics.median(a["seconds"] for a in done) if done else 0
         calls = statistics.mean(a["calls"] for a in done) if done else 0
-        print(f"  → {ok}/{checked} ok · avg {avg:.1f} s · median {med:.1f} s · {calls:.1f} calls/question")
-        table[full] = (ok, checked, avg, med, calls)
+        costs = [a["cost"] for a in everything if a["cost"] is not None]
+        cost = statistics.mean(costs) if costs else None
+        money = f" · ${cost:.3f}/answer (${sum(costs):.2f} in all)" if costs else ""
+        print(f"  → {ok}/{checked} ok · avg {avg:.1f} s · median {med:.1f} s · {calls:.1f} calls/answer{money}")
+        graded = None
+        if judge:
+            graded = [0, 0]
+            for n in sorted(judge.CHECKLISTS):
+                grades = [judge.grade(n, FACTS[n]["question"], a["answer"]) for a in answers.get(n, [])]
+                graded[0] += sum(g["passed"] for g in grades)
+                graded[1] += len(grades)
+                print(f"  AI grader #{n:<2} {sum(g['passed'] for g in grades)}/{len(grades)} pass")
+                for i, g in enumerate(grades, 1):
+                    for why in g["failed"]:
+                        print(f"        answer {i}: {why[:170]}")
+            print(f"  → AI grader: {graded[0]}/{graded[1]} pass")
+        table[full] = (ok, checked, avg, med, calls, cost, graded)
     if len(table) > 1:
-        print("\nrun                              ok      avg     median  calls/q")
-        for full, (ok, checked, avg, med, calls) in table.items():
-            print(f"{full:32} {ok:>2}/{checked:<2}  {avg:6.1f} s {med:6.1f} s {calls:6.1f}")
+        print("\nrun                              ok        avg     median  calls   $/answer  AI grader")
+        for full, (ok, checked, avg, med, calls, cost, graded) in table.items():
+            price = f"{cost:9.3f}" if cost is not None else "        ?"
+            ai = f"{graded[0]:>5}/{graded[1]}" if graded else ""
+            print(f"{full:32} {ok:>3}/{checked:<3}  {avg:6.1f} s {med:6.1f} s {calls:6.1f} {price}  {ai}")
 
 
 if __name__ == "__main__":
