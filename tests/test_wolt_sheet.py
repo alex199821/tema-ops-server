@@ -17,6 +17,7 @@ def excel_tab():
     ws.append(["01.11.2026", 3, None, Decimal("412.50")])
     ws.append(["სულ", "=SUM(B2:B2)"])
     ws["A3"].alignment = Alignment(wrap_text=True, vertical="center")
+    ws["B3"].font = Font(bold=True, color="FFFFFF", size=11)
     ws.row_dimensions[3].height = 40
     return ws
 
@@ -37,6 +38,9 @@ def test_copies_values_formulas_and_look():
     assert title["textFormat"] == {"bold": True, "fontSize": 18,
                                    "foregroundColor": {"red": 1.0, "green": 1.0, "blue": 1.0}}
     assert rows[2]["values"][0]["userEnteredFormat"] == {"wrapStrategy": "WRAP", "verticalAlignment": "MIDDLE"}
+    # A bold size-11 total keeps 11 (Google's normal is 10); a plain number gets no look at all
+    assert rows[2]["values"][1]["userEnteredFormat"]["textFormat"]["fontSize"] == 11
+    assert "userEnteredFormat" not in rows[1]["values"][1]
 
 
 def test_copies_merges_and_sizes():

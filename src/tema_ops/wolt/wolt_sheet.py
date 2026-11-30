@@ -52,10 +52,12 @@ def cell_data(cell) -> dict:
         look["backgroundColor"] = color(cell.fill.fgColor.rgb)
     if cell.font.b:
         text["bold"] = True
-    if cell.font.sz and cell.font.sz != 11:                 # 11 = Excel's normal size
-        text["fontSize"] = int(cell.font.sz)
     if cell.font.color is not None and cell.font.color.type == "rgb":
         text["foregroundColor"] = color(cell.font.color.rgb)
+    # Plain cells keep Google's normal size (10). A bold or coloured cell, or any size but 11
+    # (Excel's normal), gets its exact size, so a size-11 title is 11 in Google too, not 10.
+    if cell.font.sz and (text or cell.font.sz != 11):
+        text["fontSize"] = int(cell.font.sz)
     if text:
         look["textFormat"] = text
     if cell.alignment.wrap_text:

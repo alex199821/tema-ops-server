@@ -19,7 +19,7 @@ TITLE_FILL = PatternFill("solid", fgColor="7030A0")
 TOTAL_FILL = PatternFill("solid", fgColor="002060")
 NOTE_FONT = Font(bold=True, size=14, color="C00000")  # dark red
 NOTE_FILL = PatternFill("solid", fgColor="FFF2CC")    # light yellow
-WHITE_BOLD = Font(bold=True, color="FFFFFF", size=14)
+WHITE_BOLD = Font(bold=True, color="FFFFFF", size=11)
 
 ITEMS_SQL = """
 SELECT o.received_at::date, i.name, SUM(i.count)
@@ -83,7 +83,7 @@ def write_month(sheet, year, month, items, totals):
     title_row = sheet.max_row
     sheet.merge_cells(start_row=title_row, start_column=1, end_row=title_row, end_column=last_col)
     sheet.cell(title_row, 1).fill = TITLE_FILL
-    sheet.cell(title_row, 1).font = Font(bold=True, color="FFFFFF", size=18)
+    sheet.cell(title_row, 1).font = Font(bold=True, color="FFFFFF", size=11)
 
     # Header row: item names + total
     sheet.append(["თარიღი"] + names + ["თანხა მთლიანი"])
@@ -133,7 +133,7 @@ def write_shift_month(sheet, year, month, branches, shifts, data_range):
     title_row = sheet.max_row
     sheet.merge_cells(start_row=title_row, start_column=1, end_row=title_row, end_column=last_col)
     sheet.cell(title_row, 1).fill = TITLE_FILL
-    sheet.cell(title_row, 1).font = Font(bold=True, color="FFFFFF", size=18)
+    sheet.cell(title_row, 1).font = Font(bold=True, color="FFFFFF", size=11)
 
     # Branch names (each over its 2 columns), then დღე / ღამე
     sheet.append([None] + [cell for _, name in branches for cell in (name, None)])

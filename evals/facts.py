@@ -1,9 +1,10 @@
 """The right answers ("facts") for the eval questions, computed read-only from the database.
 
-The questions are the 15 real owner questions of the LangSmith dataset `tema-ops-eval`, with every
+Questions 1–15 are the 15 real owner questions of the LangSmith dataset `tema-ops-eval`, with every
 relative date ("yesterday", "last 7 days", "up to now") replaced by a fixed one. 24 Nov 2026 plays
 "yesterday": the last day both Wolt and the store were fully loaded when the questions were fixed.
 So every question has one right answer forever, and runs at any hour are checked the same way.
+Later questions (16…) come from real chats that went wrong; they are only in `tema-ops-eval-fixed`.
 
 Each question has:
 - sql:      one row with every number a right answer may contain (named columns)
@@ -54,6 +55,9 @@ STORE_SANDWICH = ("g.name IN ('მზა პროდუქცია', 'სე�
                   "('ცეზარი', 'ბერძნული', 'ტუნა', 'ფრი', 'აჯიკის დანამატი', 'სიროფი 0,030', 'აჯიკა კონტეინერით')")
 # In the store group ყავა but not coffee
 NOT_COFFEE = "('ჩაი', 'ცხელი შოკოლადი', 'ორმაგი ცხელი შოკოლადი', 'ცივი მაჩა', 'მაჩა ლატე', 'პოდი')"
+# Every store chicken sandwich: single, double, and both in lavash (incopos/glossary.md)
+CHICKEN_SANDWICHES = ("('ქათმის სენდვიჩი', 'ორმაგი ქათმის სენდვიჩი', 'ქათამი ლავაშით', "
+                      "'ლავაშში ორმაგი ქათმის სენდვიჩი')")
 
 
 def day_sales(day):
@@ -283,6 +287,67 @@ FROM wolt.orders WHERE status = 'DELIVERED' AND rating IS NOT NULL AND received_
 GROUP BY 1 ORDER BY 1""",
      "required": [["nov_avg", "nov_low_pct"]],
      "optional": ["aug_avg", "sep_avg", "oct_avg", "oct_low_pct"]},
+
+    # A real chat (29 Nov 2026, trace 01a22469-aa36-71eb-99d1-908df07295d4): the video was about the chicken
+    # sandwich, which the bot wasn't told. It ranked products on week 1 only and left out the chicken
+    # sandwich's jump in week 2 (and the double's drop). Week 1 = Mon 29 Jun–5 Jul, week 2 = 6–12 Jul,
+    # before = 22–28 Jun, prev4 = the 4 weeks 1–28 Jun. Store only: Wolt data starts on 10 Aug 2026.
+    {"n": 16, "question": "one tiktoker posted a video about tema on 29 June 2026 - did the weeks after show any meaningful growth of sales on lisi or sanapiro?",
+     "sql": f"""
+WITH r AS (SELECT branch_id, paid_at::date AS d FROM incopos.sales
+           WHERE branch_id IN (1, 2) AND paid_at >= '2026-06-01' AND paid_at < '2026-07-13'),
+     c AS (SELECT p.name, s.paid_at::date AS d, l.quantity AS q FROM {STORE}
+           WHERE s.branch_id = 1 AND s.paid_at >= '2026-06-01' AND s.paid_at < '2026-07-13'
+             AND p.name IN {CHICKEN_SANDWICHES})
+SELECT * FROM
+ (SELECT ROUND(COUNT(*) FILTER (WHERE branch_id = 1 AND d < '2026-06-29') / 4.0, 1) AS sanapiro_prev4_avg_receipts,
+         COUNT(*) FILTER (WHERE branch_id = 1 AND d BETWEEN '2026-06-22' AND '2026-06-28') AS sanapiro_before_receipts,
+         COUNT(*) FILTER (WHERE branch_id = 1 AND d BETWEEN '2026-06-29' AND '2026-07-05') AS sanapiro_w1_receipts,
+         COUNT(*) FILTER (WHERE branch_id = 1 AND d BETWEEN '2026-07-06' AND '2026-07-12') AS sanapiro_w2_receipts,
+         COUNT(*) FILTER (WHERE branch_id = 2 AND d BETWEEN '2026-06-22' AND '2026-06-28') AS lisi_before_receipts,
+         COUNT(*) FILTER (WHERE branch_id = 2 AND d BETWEEN '2026-06-29' AND '2026-07-05') AS lisi_w1_receipts,
+         COUNT(*) FILTER (WHERE branch_id = 2 AND d BETWEEN '2026-07-06' AND '2026-07-12') AS lisi_w2_receipts
+  FROM r) receipts,
+ (SELECT ROUND(SUM(q) FILTER (WHERE name = 'ქათმის სენდვიჩი' AND d < '2026-06-29') / 4.0, 1) AS chicken_prev4_avg,
+         SUM(q) FILTER (WHERE name = 'ქათმის სენდვიჩი' AND d BETWEEN '2026-06-22' AND '2026-06-28') AS chicken_before,
+         SUM(q) FILTER (WHERE name = 'ქათმის სენდვიჩი' AND d BETWEEN '2026-06-29' AND '2026-07-05') AS chicken_w1,
+         SUM(q) FILTER (WHERE name = 'ქათმის სენდვიჩი' AND d BETWEEN '2026-07-06' AND '2026-07-12') AS chicken_w2,
+         ROUND(100 * (SUM(q) FILTER (WHERE name = 'ქათმის სენდვიჩი' AND d BETWEEN '2026-07-06' AND '2026-07-12') /
+                      SUM(q) FILTER (WHERE name = 'ქათმის სენდვიჩი' AND d BETWEEN '2026-06-22' AND '2026-06-28') - 1), 1) AS chicken_w2_pct,
+         SUM(q) FILTER (WHERE name = 'ორმაგი ქათმის სენდვიჩი' AND d BETWEEN '2026-06-22' AND '2026-06-28') AS double_before,
+         SUM(q) FILTER (WHERE name = 'ორმაგი ქათმის სენდვიჩი' AND d BETWEEN '2026-06-29' AND '2026-07-05') AS double_w1,
+         SUM(q) FILTER (WHERE name = 'ორმაგი ქათმის სენდვიჩი' AND d BETWEEN '2026-07-06' AND '2026-07-12') AS double_w2,
+         SUM(q) FILTER (WHERE name IN ('ქათმის სენდვიჩი', 'ორმაგი ქათმის სენდვიჩი') AND d BETWEEN '2026-06-22' AND '2026-06-28') AS single_double_before,
+         SUM(q) FILTER (WHERE name IN ('ქათმის სენდვიჩი', 'ორმაგი ქათმის სენდვიჩი') AND d BETWEEN '2026-06-29' AND '2026-07-05') AS single_double_w1,
+         SUM(q) FILTER (WHERE name IN ('ქათმის სენდვიჩი', 'ორმაგი ქათმის სენდვიჩი') AND d BETWEEN '2026-07-06' AND '2026-07-12') AS single_double_w2,
+         SUM(q) FILTER (WHERE d BETWEEN '2026-06-22' AND '2026-06-28') AS chicken_family_before,
+         SUM(q) FILTER (WHERE d BETWEEN '2026-06-29' AND '2026-07-05') AS chicken_family_w1,
+         SUM(q) FILTER (WHERE d BETWEEN '2026-07-06' AND '2026-07-12') AS chicken_family_w2
+  FROM c) chicken""",
+     # Every week of June–July, to see how much a normal week moves
+     "table": f"""
+WITH r AS (SELECT date_trunc('week', paid_at)::date AS week_from,
+                  COUNT(*) FILTER (WHERE branch_id = 1) AS sanapiro_receipts,
+                  COUNT(*) FILTER (WHERE branch_id = 2) AS lisi_receipts
+           FROM incopos.sales WHERE branch_id IN (1, 2) AND paid_at >= '2026-06-01' AND paid_at < '2026-07-27'
+           GROUP BY 1),
+     c AS (SELECT date_trunc('week', s.paid_at)::date AS week_from,
+                  SUM(l.quantity) FILTER (WHERE p.name = 'ქათმის სენდვიჩი') AS chicken,
+                  SUM(l.quantity) FILTER (WHERE p.name = 'ორმაგი ქათმის სენდვიჩი') AS double_chicken,
+                  SUM(l.quantity) AS chicken_family
+           FROM {STORE} WHERE s.branch_id = 1 AND s.paid_at >= '2026-06-01' AND s.paid_at < '2026-07-27'
+             AND p.name IN {CHICKEN_SANDWICHES}
+           GROUP BY 1)
+SELECT * FROM r JOIN c USING (week_from) ORDER BY 1""",
+     # The user's pick (2026-11-29): სანაპირო receipts, the single chicken sandwich in week 2, AND the double
+     # next to it. The single rose while the double fell (customers may have switched), so the single's
+     # +22% alone tells a false "the video worked" story: the double, or the chicken sandwiches together, must be there.
+     "required": [["sanapiro_w1_receipts", "sanapiro_w2_receipts"], ["chicken_w2"],
+                  ["double_w2", "single_double_w2", "chicken_family_w2"]],
+     "optional": ["sanapiro_prev4_avg_receipts", "sanapiro_before_receipts", "lisi_before_receipts",
+                  "lisi_w1_receipts", "lisi_w2_receipts", "chicken_prev4_avg", "chicken_before", "chicken_w1",
+                  "chicken_w2_pct", "double_before", "double_w1", "single_double_before", "single_double_w1",
+                  "chicken_family_before", "chicken_family_w1"]},
 ]
 
 
