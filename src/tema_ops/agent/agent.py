@@ -1,4 +1,5 @@
 import os
+from functools import lru_cache
 from pathlib import Path
 
 import psycopg
@@ -58,11 +59,20 @@ def today_facts():
             "Use these dates instead of querying for them.")
 
 
+@lru_cache(maxsize=64)
+def facts_when_asked(question_id):
+    # Read once per question, when its first model call starts. Read before every call, the time
+    # changed between the calls of one answer (18:44 → 18:45), and Claude rejects its own earlier
+    # reasoning when the instructions under it changed ("The system prompt differs").
+    return today_facts()
+
+
 @dynamic_prompt
 def add_today(request):
-    # Runs before every Gemini call. The facts go at the end, so the long part of the prompt
+    # Runs before every model call. The facts go at the end, so the long part of the prompt
     # that never changes stays identical and Gemini can keep reading it from its cache.
-    return request.system_prompt + "\n\n" + today_facts()
+    asked = next((m.id for m in reversed(request.messages) if m.type == "human"), None)
+    return request.system_prompt + "\n\n" + (facts_when_asked(asked) if asked else today_facts())
 
 
 def load_glossaries():
@@ -71,22 +81,30 @@ def load_glossaries():
     return "\n\n".join(f.read_text(encoding="utf-8") for f in files)
 
 
-def build_agent(channel_rules="", remember=True):
+def build_agent(channel_rules="", remember=True, model_name=None):
     # channel_rules: how answers must look where they are read (e.g. WhatsApp on a phone)
     # remember=True: the agent itself remembers earlier questions, in RAM only (lost when the
     #   program stops). For the terminal chat at the bottom of this file.
     # remember=False: the agent remembers nothing between questions. The WhatsApp bot uses
     #   this: it saves every answer to the database right after sending it, and hands the
     #   agent the earlier questions and answers itself (app.py, think).
+    # model_name: another model than AI_MODEL, for evals (e.g. "claude-opus-5-5"). It gets
+    #   300 s per call (Claude at a high effort can think for minutes) and no backup, so every
+    #   answer is its own.
     parts = [INSTRUCTIONS, channel_rules, load_glossaries()]
-    # Main model: standard, max 30 s per answer (the longest normal one took ~20 s).
-    # Backup if it fails twice: priority, max 60 s. A test run on priority alone was not faster.
-    backup = ModelFallbackMiddleware(get_model(priority=True, timeout=60))
+    middleware = [keep_last_questions, add_today]
+    if model_name:
+        model = get_model(name=model_name, timeout=300)
+    else:
+        # Main model: standard, max 30 s per answer (the longest normal one took ~20 s).
+        # Backup if it fails twice: priority, max 60 s. A test run on priority alone was not faster.
+        model = get_model(timeout=30)
+        middleware.append(ModelFallbackMiddleware(get_model(priority=True, timeout=60)))
     return create_agent(
-        get_model(timeout=30),
+        model,
         tools=[run_sql, get_wolt_report],
         system_prompt="\n\n".join(part for part in parts if part),
-        middleware=[keep_last_questions, add_today, backup],
+        middleware=middleware,
         checkpointer=InMemorySaver() if remember else None,
     )
 
