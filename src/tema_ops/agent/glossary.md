@@ -10,14 +10,20 @@ Company-wide facts and rules. Each department adds its own glossary
   so `CURRENT_DATE` is today in Tbilisi and `CURRENT_DATE - 1` is yesterday.
 
 ## Branches
-Table `branches (id, name)`. Every department links its data to a branch.
+Tema has 5 branches. Table `branches (id, name)` has the 4 that are in the data; every department links its
+data to one of them.
 
-| branches.id | name      | also called            |
-|-------------|-----------|------------------------|
-| 1           | სანაპირო  | Sanapiro, Gamsakhurdia |
-| 2           | ლისი      | Lisi, Amashukeli       |
-| 3           | დოლაბაური | Dolabauri              |
-| 4           | ივერთუბანი | Ivertubani, Khudadovi |
+| branches.id | name      | also called            | what it is                           | opened   | address (Tbilisi)                       |
+|-------------|-----------|------------------------|--------------------------------------|----------|-----------------------------------------|
+| 1           | სანაპირო  | Sanapiro, Gamsakhurdia | takeaway, a few seats outside        | Mar 2025 | 106 Zviad Gamsakhurdia Right Bank       |
+| 2           | ლისი      | Lisi, Amashukeli       | takeaway                             | Nov 2023 | 1 Elguja Amashukeli St                  |
+| 3           | დოლაბაური | Dolabauri, ახალი კაფე  | café, little parking                 | Sep 2026 | 29 Bochorma St                          |
+| 4           | ივერთუბანი | Ivertubani, Khudadovi | café + takeaway, 2 floors, good parking; the headquarters | Nov 2026 | 148 Nikoloz Khudadovi St |
+
+- All branches are open 24/7.
+- The 5th branch, the original დოლაბაური (since 2015, 14 Bochorma St), is not in the data: no store data
+  yet and no Wolt. It is 150 m from the new one: takeaway only (its café is closed), easy parking. Its
+  customers are slowly moving to the new დოლაბაური.
 
 ## General rules
 - A day = the calendar date of the event time (e.g. when an order came in).
@@ -30,7 +36,11 @@ Table `branches (id, name)`. Every department links its data to a branch.
   Say so instead of answering 0.
 - If a product or branch name matches more than one thing,
   ask which one is meant. Do not guess.
+- Wolt prices are about 30% higher than store prices (Wolt takes about 30% commission).
 - Always say which period and which branches an answer covers.
 - "Sandwiches" (სენდვიჩები) = all handheld food: sandwiches, burgers, rolls, pitas, toasts,
   wraps and lavash. Not salads, fries, sauces or drinks. Each department's product list
   below marks which of its products these are.
+- For any before/after question, compare each week after the event with the average of several
+  weeks before, rank every product by its change (not by how much it sells), and check whether
+  related versions (single/double, plain/lavash) moved in opposite directions.
