@@ -29,10 +29,13 @@ INSTRUCTIONS = """You grade one answer of a sales bot for a café chain against 
 The checklist says what a right answer must contain and what it must not do; the right numbers are filled in.
 Judge only what the answer says. Numbers may be rounded, written differently (16 377, 16,377, 16.4k) or given as a %
 instead of raw numbers: a point is met if the answer clearly says the same thing, in any words or language.
+A fair method other than the checklist's (another fair baseline, the same days of both periods, per day instead of
+totals) also meets a point if it shows the same thing, even when its numbers differ.
 Be strict about conclusions: a point about a conclusion is met only if the answer draws it itself, not if the reader
 would have to work it out from the numbers.
+For each point, write the reason first, then decide; the decision must agree with the reason.
 Reply with JSON only, one entry per checklist point, in the same order, each "why" one short sentence:
-{"must": [{"met": true, "why": "..."}], "must_not": [{"broken": false, "why": "..."}]}"""
+{"must": [{"why": "...", "met": true}], "must_not": [{"why": "...", "broken": false}]}"""
 
 
 class Filled(dict):
@@ -72,7 +75,8 @@ def grade(n, question, answer):
     prompt = (f"Question: {question}\n\nChecklist, MUST:\n" + "\n".join(f"{i}. {p}" for i, p in enumerate(must, 1))
               + "\n\nChecklist, MUST NOT:\n" + ("\n".join(f"{i}. {p}" for i, p in enumerate(must_not, 1)) or "(none)")
               + f"\n\nThe answer:\n{answer or '(no answer)'}")
-    key = hashlib.sha256(f"{JUDGE_MODEL}\n{prompt}".encode()).hexdigest()
+    # The instructions are in the key too: when they change, every answer is graded again
+    key = hashlib.sha256(f"{JUDGE_MODEL}\n{INSTRUCTIONS}\n{prompt}".encode()).hexdigest()
     cache = load_cache()
     if key not in cache:
         cache[key] = read_json(ask_judge(prompt))

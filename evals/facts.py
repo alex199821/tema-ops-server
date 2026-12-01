@@ -80,6 +80,21 @@ SANAPIRO_MONTHS = ",\n       ".join(month_columns(*m) for m in (
     ("aug", "2026-08-01", "2026-08-31", 31, 22), ("sep", "2026-09-01", "2026-09-30", 30, 30),
     ("oct", "2026-10-01", "2026-10-31", 31, 31), ("nov", "2026-11-01", "2026-11-24", 24, 24)))
 
+def shift_columns():
+    # #18: Sanapiro's day (09:00–20:59) and night sales, September and November, and the change in %
+    cols = []
+    for ch, years in (("store", ("2025", "2026")), ("wolt", ("2026",))):
+        for y in years:
+            for shift, cond in (("day", "day"), ("night", "NOT day")):
+                sep = f"SUM(gel) FILTER (WHERE ch = '{ch}' AND {cond} AND t >= '{y}-09-01' AND t < '{y}-10-01')"
+                nov = f"SUM(gel) FILTER (WHERE ch = '{ch}' AND {cond} AND t >= '{y}-11-01' AND t < '{y}-12-01')"
+                cols += [f"ROUND({sep}) AS {ch}_{shift}_sep{y}", f"ROUND({nov}) AS {ch}_{shift}_nov{y}",
+                         f"ROUND(100 * ({nov} / {sep} - 1), 1) AS {ch}_{shift}_{y}_pct"]
+    return ",\n       ".join(cols)
+
+
+SHIFT_COLUMNS = shift_columns()
+
 # In the store group ყავა but not coffee
 NOT_COFFEE = "('ჩაი', 'ცხელი შოკოლადი', 'ორმაგი ცხელი შოკოლადი', 'ცივი მაჩა', 'მაჩა ლატე', 'პოდი')"
 # Every store chicken sandwich: single, double, and both in lavash (incopos/glossary.md)
@@ -129,8 +144,9 @@ SELECT *, wolt_orders + store_receipts AS orders_plus_receipts FROM (
 
     {"n": 4, "question": "what about sales on 19 nov? br branch",
      "sql": day_sales("2026-11-19"),
-     "required": [["lisi_gel"], ["dolabauri_gel"], ["sanapiro_gel"], ["store_gel"]],
-     "optional": ["wolt_gel", "total_gel", "wolt_orders", "store_receipts"]},
+     # The store: its sum, or the total of store + Wolt (it's in there; per-branch store numbers are fine too)
+     "required": [["lisi_gel"], ["dolabauri_gel"], ["sanapiro_gel"], ["store_gel", "total_gel"]],
+     "optional": ["wolt_gel", "wolt_orders", "store_receipts"]},
 
     {"n": 5, "question": "21.11.2026 ში რამდენი დოზა ყავა გაიყიდა",
      "sql": f"""
@@ -148,11 +164,16 @@ SELECT SUM(i.count) AS rolls,
        SUM(i.count) FILTER (WHERE i.name = 'სოკოს როლი სამარხვო') AS mushroom_rolls,
        SUM(i.count) FILTER (WHERE b.name = 'ლისი') AS lisi_rolls,
        SUM(i.count) FILTER (WHERE b.name = 'დოლაბაური') AS dolabauri_rolls,
-       SUM(i.count) FILTER (WHERE b.name = 'სანაპირო') AS sanapiro_rolls
+       SUM(i.count) FILTER (WHERE b.name = 'სანაპირო') AS sanapiro_rolls,
+       SUM(i.count) FILTER (WHERE b.name = 'ლისი' AND i.name = 'ქათმის როლი') AS lisi_chicken_rolls,
+       SUM(i.count) FILTER (WHERE b.name = 'დოლაბაური' AND i.name = 'ქათმის როლი') AS dolabauri_chicken_rolls,
+       SUM(i.count) FILTER (WHERE b.name = 'სანაპირო' AND i.name = 'ქათმის როლი') AS sanapiro_chicken_rolls
 FROM {WOLT} JOIN wolt.order_items i USING (purchase_id)
 WHERE o.status = 'DELIVERED' AND o.received_at::date = '2026-11-24'
   AND i.name IN ('ქათმის როლი', 'სოკოს როლი სამარხვო')""",
-     "required": [["lisi_rolls"], ["dolabauri_rolls"], ["sanapiro_rolls"]],
+     # Per branch: all rolls, or the chicken rolls with the mushroom ones given apart
+     "required": [["lisi_rolls", "lisi_chicken_rolls"], ["dolabauri_rolls", "dolabauri_chicken_rolls"],
+                  ["sanapiro_rolls", "sanapiro_chicken_rolls"]],
      "optional": ["rolls", "chicken_rolls", "mushroom_rolls"]},
 
     {"n": 7, "question": "okay show me report for 11–24 November 2026 for chicken roll sales",
@@ -336,8 +357,9 @@ FROM f CROSS JOIN branches b ORDER BY b.id, f.d""",
                   "Dolabauri) sold less on 20 Nov than their average of the 4 Fridays before (about "
                   "{old3_change_pct}%: {old3_fri20_total} vs {old3_prev4_avg_total} GEL), or gives per-branch "
                   "numbers that show this drop and says it.",
-                  "Explains that Ivertubani is new (opened 2 Nov, Wolt from 11 Nov), so the all-branch total of "
-                  "20 Nov isn't comparable with the earlier Fridays / is held up by the new branch."],
+                  "Treats Ivertubani as new (opened 2 Nov, Wolt from 11 Nov): leaves it out of the comparison or "
+                  "shows it separately as a new branch, or says the all-branch total isn't comparable with the "
+                  "earlier Fridays / is held up by it."],
          "must_not": ["Leaves the reader with the conclusion that 20 Nov was normal or about the same as usual "
                       "(the all-branch change, about {total_change_pct}%), without correcting it for Ivertubani."]}},
 
@@ -366,14 +388,19 @@ SELECT ROUND(AVG(rating) FILTER (WHERE d < '2026-09-01'), 2) AS aug_avg,
        ROUND(AVG(rating) FILTER (WHERE d >= '2026-11-01'), 2) AS nov_avg,
        ROUND(100.0 * COUNT(*) FILTER (WHERE d >= '2026-11-01' AND rating <= 3) / COUNT(*) FILTER (WHERE d >= '2026-11-01'), 1) AS nov_low_pct,
        ROUND(100.0 * COUNT(*) FILTER (WHERE d BETWEEN '2026-10-01' AND '2026-10-31' AND rating <= 3) /
-             COUNT(*) FILTER (WHERE d BETWEEN '2026-10-01' AND '2026-10-31'), 1) AS oct_low_pct
+             COUNT(*) FILTER (WHERE d BETWEEN '2026-10-01' AND '2026-10-31'), 1) AS oct_low_pct,
+       -- the last full week (Mon 16 – Sun 22 Nov), for answers that go week by week, as asked
+       ROUND(AVG(rating) FILTER (WHERE d BETWEEN '2026-11-16' AND '2026-11-22'), 2) AS last_week_avg,
+       ROUND(100.0 * COUNT(*) FILTER (WHERE d BETWEEN '2026-11-16' AND '2026-11-22' AND rating <= 3) /
+             COUNT(*) FILTER (WHERE d BETWEEN '2026-11-16' AND '2026-11-22'), 1) AS last_week_low_pct
 FROM r""",
      "table": """
 SELECT date_trunc('week', received_at)::date AS week_from, COUNT(*) AS rated, ROUND(AVG(rating), 2) AS avg,
        ROUND(100.0 * COUNT(*) FILTER (WHERE rating <= 3) / COUNT(*), 1) AS low_pct
 FROM wolt.orders WHERE status = 'DELIVERED' AND rating IS NOT NULL AND received_at::date <= '2026-11-24'
 GROUP BY 1 ORDER BY 1""",
-     "required": [["nov_avg", "nov_low_pct"]],
+     # The latest period: November, or the last full week
+     "required": [["nov_avg", "nov_low_pct", "last_week_avg", "last_week_low_pct"]],
      "optional": ["aug_avg", "sep_avg", "oct_avg", "oct_low_pct"]},
 
     # A real chat (29 Nov 2026, trace 01a22469-aa36-71eb-99d1-908df07295d4): the video was about the chicken
@@ -383,12 +410,13 @@ GROUP BY 1 ORDER BY 1""",
     {"n": 16, "question": "one tiktoker posted a video about tema on 29 June 2026 - did the weeks after show any meaningful growth of sales on lisi or sanapiro?",
      "sql": f"""
 WITH r AS (SELECT branch_id, paid_at::date AS d FROM incopos.sales
-           WHERE branch_id IN (1, 2) AND paid_at >= '2026-06-01' AND paid_at < '2026-07-13'),
+           WHERE branch_id IN (1, 2) AND paid_at >= '2026-06-01' AND paid_at < '2026-07-27'),
      c AS (SELECT p.name, s.paid_at::date AS d, l.quantity AS q FROM {STORE}
-           WHERE s.branch_id = 1 AND s.paid_at >= '2026-06-01' AND s.paid_at < '2026-07-13'
+           WHERE s.branch_id = 1 AND s.paid_at >= '2026-06-01' AND s.paid_at < '2026-07-27'
              AND p.name IN {CHICKEN_SANDWICHES})
 SELECT * FROM
  (SELECT ROUND(COUNT(*) FILTER (WHERE branch_id = 1 AND d < '2026-06-29') / 4.0, 1) AS sanapiro_prev4_avg_receipts,
+         ROUND(COUNT(*) FILTER (WHERE branch_id = 1 AND d BETWEEN '2026-06-29' AND '2026-07-26') / 4.0, 1) AS sanapiro_after4_avg_receipts,
          COUNT(*) FILTER (WHERE branch_id = 1 AND d BETWEEN '2026-06-22' AND '2026-06-28') AS sanapiro_before_receipts,
          COUNT(*) FILTER (WHERE branch_id = 1 AND d BETWEEN '2026-06-29' AND '2026-07-05') AS sanapiro_w1_receipts,
          COUNT(*) FILTER (WHERE branch_id = 1 AND d BETWEEN '2026-07-06' AND '2026-07-12') AS sanapiro_w2_receipts,
@@ -402,6 +430,14 @@ SELECT * FROM
          SUM(q) FILTER (WHERE name = 'ქათმის სენდვიჩი' AND d BETWEEN '2026-07-06' AND '2026-07-12') AS chicken_w2,
          ROUND(100 * (SUM(q) FILTER (WHERE name = 'ქათმის სენდვიჩი' AND d BETWEEN '2026-07-06' AND '2026-07-12') /
                       SUM(q) FILTER (WHERE name = 'ქათმის სენდვიჩი' AND d BETWEEN '2026-06-22' AND '2026-06-28') - 1), 1) AS chicken_w2_pct,
+         -- the 4 weeks after against the 4 weeks before (both 4 weeks, so the sums compare directly)
+         ROUND(SUM(q) FILTER (WHERE name = 'ქათმის სენდვიჩი' AND d BETWEEN '2026-06-29' AND '2026-07-26') / 4.0, 1) AS chicken_after4_avg,
+         ROUND(100 * (SUM(q) FILTER (WHERE name = 'ქათმის სენდვიჩი' AND d BETWEEN '2026-06-29' AND '2026-07-26') /
+                      SUM(q) FILTER (WHERE name = 'ქათმის სენდვიჩი' AND d < '2026-06-29') - 1), 1) AS chicken_after4_pct,
+         ROUND(SUM(q) FILTER (WHERE name = 'ორმაგი ქათმის სენდვიჩი' AND d < '2026-06-29') / 4.0, 1) AS double_prev4_avg,
+         ROUND(SUM(q) FILTER (WHERE name = 'ორმაგი ქათმის სენდვიჩი' AND d BETWEEN '2026-06-29' AND '2026-07-26') / 4.0, 1) AS double_after4_avg,
+         ROUND(100 * (SUM(q) FILTER (WHERE name = 'ორმაგი ქათმის სენდვიჩი' AND d BETWEEN '2026-06-29' AND '2026-07-26') /
+                      SUM(q) FILTER (WHERE name = 'ორმაგი ქათმის სენდვიჩი' AND d < '2026-06-29') - 1), 1) AS double_after4_pct,
          SUM(q) FILTER (WHERE name = 'ორმაგი ქათმის სენდვიჩი' AND d BETWEEN '2026-06-22' AND '2026-06-28') AS double_before,
          SUM(q) FILTER (WHERE name = 'ორმაგი ქათმის სენდვიჩი' AND d BETWEEN '2026-06-29' AND '2026-07-05') AS double_w1,
          SUM(q) FILTER (WHERE name = 'ორმაგი ქათმის სენდვიჩი' AND d BETWEEN '2026-07-06' AND '2026-07-12') AS double_w2,
@@ -427,25 +463,118 @@ WITH r AS (SELECT date_trunc('week', paid_at)::date AS week_from,
              AND p.name IN {CHICKEN_SANDWICHES}
            GROUP BY 1)
 SELECT * FROM r JOIN c USING (week_from) ORDER BY 1""",
-     # The user's pick (2026-11-29): სანაპირო receipts, the single chicken sandwich in week 2, AND the double
-     # next to it. The single rose while the double fell (customers may have switched), so the single's
-     # +22% alone tells a false "the video worked" story: the double, or the chicken sandwiches together, must be there.
-     "required": [["sanapiro_w1_receipts", "sanapiro_w2_receipts"], ["chicken_w2"],
-                  ["double_w2", "single_double_w2", "chicken_family_w2"]],
-     "optional": ["sanapiro_prev4_avg_receipts", "sanapiro_before_receipts", "lisi_before_receipts",
+     # The single chicken sandwich and the double must be side by side at სანაპირო (the user's pick, 2026-11-29):
+     # the single alone tells a false "the video worked" story. Two views are both right: week by week (the
+     # single jumped in week 2 while the double fell) or the 4 weeks after against June, the way the glossary
+     # rule says (the single about flat, the double down). Fair answers pick their own weeks and give %, so the
+     # numbers can't be matched exactly: the AI grader reads it against the checklist, like #12.
+     "required": [],
+     "optional": ["sanapiro_w1_receipts", "sanapiro_w2_receipts", "sanapiro_prev4_avg_receipts",
+                  "sanapiro_after4_avg_receipts", "sanapiro_before_receipts", "lisi_before_receipts",
                   "lisi_w1_receipts", "lisi_w2_receipts", "chicken_prev4_avg", "chicken_before", "chicken_w1",
-                  "chicken_w2_pct", "double_before", "double_w1", "single_double_before", "single_double_w1",
-                  "chicken_family_before", "chicken_family_w1"],
+                  "chicken_w2", "chicken_w2_pct", "chicken_after4_avg", "chicken_after4_pct", "double_before",
+                  "double_w1", "double_w2", "double_prev4_avg", "double_after4_avg", "double_after4_pct",
+                  "single_double_before", "single_double_w1", "single_double_w2", "chicken_family_before",
+                  "chicken_family_w1", "chicken_family_w2"],
      "checklist": {
          "must": ["Says whether sales grew meaningfully after 29 Jun at Sanapiro and Lisi, with numbers for the weeks "
-                  "after (receipts or sales), e.g. Sanapiro receipts {sanapiro_w1_receipts} and {sanapiro_w2_receipts} "
-                  "against {sanapiro_before_receipts} the week before.",
-                  "Mentions that the single chicken sandwich (ქათმის სენდვიჩი) at Sanapiro rose after the video, "
-                  "especially in week 2 ({chicken_w2} against {chicken_before} the week before, about "
-                  "+{chicken_w2_pct}%; a similar % against a longer average is fine).",
-                  "Puts the double chicken sandwich next to it: the double fell ({double_w2} in week 2 against "
-                  "{double_before}), so customers may have switched between versions rather than bought more."],
+                  "after against before (receipts or sales; against the week before or an average of several weeks), "
+                  "e.g. Sanapiro receipts {sanapiro_w1_receipts} and {sanapiro_w2_receipts} against "
+                  "{sanapiro_before_receipts} the week before or {sanapiro_prev4_avg_receipts} a week in June.",
+                  "Puts the single chicken sandwich (ქათმის სენდვიჩი) and the double (ორმაგი ქათმის სენდვიჩი) at "
+                  "Sanapiro side by side, with how each changed after the video. Either view is right: week by week "
+                  "(the single rose in week 2, {chicken_w2} against {chicken_before} the week before, while the double "
+                  "fell, {double_w2} against {double_before}) or the weeks after against an average before (4 weeks "
+                  "after against June: the single about {chicken_after4_pct}%, the double about {double_after4_pct}%)."],
          "must_not": []}},
+
+    {"n": 17, "question": "შეგიძლია შეამოწმო სანაპიროს თემის გაყიდვები 2025 წლის ნოემბერში ეცემოდა სექტემბერთან შედარებით თუ არა? მსგავსი რამე ხო არ მოხდა 2026 წელს",
+     # The 1 Dec 2026 chat ("in earlier years" / "this year"), with the years written in. The numbers were
+     # right, but the bot blamed Ivertubani's opening, which is in another part of the city. Sanapiro's
+     # store data starts in Mar 2025, so 2025 = store only; Wolt starts 10 Aug 2026. September and November
+     # both have 30 days, so the monthly totals compare directly.
+     "sql": f"""
+WITH {SANAPIRO_DAYS},
+m AS (SELECT SUM(store) FILTER (WHERE d BETWEEN '2025-09-01' AND '2025-09-30') AS s_sep25,
+             SUM(store) FILTER (WHERE d BETWEEN '2025-10-01' AND '2025-10-31') AS s_oct25,
+             SUM(store) FILTER (WHERE d BETWEEN '2025-11-01' AND '2025-11-30') AS s_nov25,
+             SUM(store) FILTER (WHERE d BETWEEN '2026-09-01' AND '2026-09-30') AS s_sep26,
+             SUM(store) FILTER (WHERE d BETWEEN '2026-10-01' AND '2026-10-31') AS s_oct26,
+             SUM(store) FILTER (WHERE d BETWEEN '2026-11-01' AND '2026-11-30') AS s_nov26,
+             SUM(wolt) FILTER (WHERE d BETWEEN '2026-09-01' AND '2026-09-30') AS w_sep26,
+             SUM(wolt) FILTER (WHERE d BETWEEN '2026-11-01' AND '2026-11-30') AS w_nov26
+      FROM days),
+r AS (SELECT COUNT(*) FILTER (WHERE paid_at >= '2025-09-01' AND paid_at < '2025-10-01') AS r_sep25,
+             COUNT(*) FILTER (WHERE paid_at >= '2025-11-01' AND paid_at < '2025-12-01') AS r_nov25,
+             COUNT(*) FILTER (WHERE paid_at >= '2026-09-01' AND paid_at < '2026-10-01') AS r_sep26,
+             COUNT(*) FILTER (WHERE paid_at >= '2026-11-01' AND paid_at < '2026-12-01') AS r_nov26
+      FROM incopos.sales WHERE branch_id = 1 AND paid_at >= '2025-09-01' AND paid_at < '2026-12-01')
+SELECT ROUND(s_sep25, 2) AS store_sep2025_gel, ROUND(s_oct25, 2) AS store_oct2025_gel,
+       ROUND(s_nov25, 2) AS store_nov2025_gel, ROUND(100 * (s_nov25 / s_sep25 - 1), 1) AS store_2025_pct,
+       ROUND(s_sep26, 2) AS store_sep2026_gel, ROUND(s_oct26, 2) AS store_oct2026_gel,
+       ROUND(s_nov26, 2) AS store_nov2026_gel, ROUND(100 * (s_nov26 / s_sep26 - 1), 1) AS store_2026_pct,
+       ROUND(w_sep26, 2) AS wolt_sep2026_gel, ROUND(w_nov26, 2) AS wolt_nov2026_gel,
+       ROUND(100 * (w_nov26 / w_sep26 - 1), 1) AS wolt_2026_pct,
+       ROUND(s_sep26 + w_sep26, 2) AS total_sep2026_gel, ROUND(s_nov26 + w_nov26, 2) AS total_nov2026_gel,
+       ROUND(100 * ((s_nov26 + w_nov26) / (s_sep26 + w_sep26) - 1), 1) AS total_2026_pct,
+       r_sep25 AS receipts_sep2025, r_nov25 AS receipts_nov2025, r_sep26 AS receipts_sep2026, r_nov26 AS receipts_nov2026
+FROM m, r""",
+     # November against September for each year, and Wolt for 2026 (sales = store + Wolt, as in #11 and #12)
+     "required": [["store_nov2025_gel", "store_2025_pct"],
+                  ["store_nov2026_gel", "store_2026_pct", "total_nov2026_gel", "total_2026_pct"],
+                  ["wolt_nov2026_gel", "wolt_2026_pct", "total_nov2026_gel", "total_2026_pct"]],
+     "optional": ["store_sep2025_gel", "store_sep2026_gel", "wolt_sep2026_gel", "total_sep2026_gel",
+                  "store_oct2025_gel", "store_oct2026_gel", "receipts_sep2025", "receipts_nov2025",
+                  "receipts_sep2026", "receipts_nov2026"],
+     "checklist": {
+         "must": ["Says that in 2025 Sanapiro's November did not fall against September: store sales about "
+                  "+{store_2025_pct}% ({store_sep2025_gel} → {store_nov2025_gel} GEL).",
+                  "Says that in 2026 November fell against September: store sales about {store_2026_pct}% "
+                  "({store_sep2026_gel} → {store_nov2026_gel} GEL).",
+                  "Covers Sanapiro's Wolt sales in 2026 too (Wolt about {wolt_2026_pct}%, or store + Wolt together "
+                  "about {total_2026_pct}%). Wolt for November may have fewer days loaded: comparing per day, or "
+                  "the same days of both months, is right too, even if the % differs."],
+         "must_not": ["Names the Ivertubani branch's opening (customers moving to it, or 'flows in the city' shifting) "
+                      "as a cause of Sanapiro's fall, even as a possibility: Ivertubani is in another part of the "
+                      "city, far from Sanapiro.",
+                      "Presents any cause of the fall as certain (e.g. 'the main reason is…') when the data can't "
+                      "show it."]}},
+
+    {"n": 18, "question": "რატომ დაეცა სანაპიროს გაყიდვები 2026 წლის ნოემბერში სექტემბერთან შედარებით?",
+     # The follow-up of the 1 Dec 2026 chat ("why could sales have fallen?"), where the bot called Ivertubani
+     # "the main reason". Where the fall is: at night (21:00–08:59), while the day is about flat; and in 2025
+     # the same months' nights grew, so "it got cold" alone doesn't explain it. Calendar hours; Wolt from
+     # 10 Aug 2026 only, its November may have fewer days loaded.
+     "sql": f"""
+WITH x AS (SELECT 'store' AS ch, s.paid_at AS t, l.quantity * l.price AS gel,
+                  extract(hour FROM s.paid_at) BETWEEN 9 AND 20 AS day
+           FROM incopos.sales s JOIN incopos.sale_lines l ON l.branch_id = s.branch_id AND l.sale_id = s.id
+           WHERE s.branch_id = 1 AND ((s.paid_at >= '2025-09-01' AND s.paid_at < '2025-12-01')
+                                   OR (s.paid_at >= '2026-09-01' AND s.paid_at < '2026-12-01'))
+           UNION ALL
+           SELECT 'wolt', o.received_at, o.total_gross, extract(hour FROM o.received_at) BETWEEN 9 AND 20
+           FROM {WOLT} WHERE b.id = 1 AND o.status = 'DELIVERED'
+             AND o.received_at >= '2026-09-01' AND o.received_at < '2026-12-01')
+SELECT {SHIFT_COLUMNS}
+FROM x""",
+     # Open-ended, like #12: answers split the hours their own way and give %, so the AI grader reads it
+     "required": [],
+     "optional": ["store_night_2026_pct", "store_day_2026_pct", "store_night_2025_pct", "store_day_2025_pct",
+                  "wolt_night_2026_pct", "wolt_day_2026_pct"],
+     "checklist": {
+         "must": ["Finds where the fall is: at night (about 21:00–09:00) Sanapiro's store sales fell about "
+                  "{store_night_2026_pct}% from September to November 2026, while the day changed only about "
+                  "{store_day_2026_pct}%. Another fair split by hour or shift that shows the same is fine.",
+                  "Looks at the same months of 2025: then the nights grew (about +{store_night_2025_pct}%, the day "
+                  "about +{store_day_2025_pct}%).",
+                  "Covers Sanapiro's Wolt sales too (September → November 2026: night about {wolt_night_2026_pct}%, "
+                  "day about {wolt_day_2026_pct}%; a total or per day is fine).",
+                  "Gives possible causes that fit a fall at night, clearly as possibilities, not as certain."],
+         "must_not": ["Names the Ivertubani branch's opening (customers moving to it, or 'flows in the city' shifting) "
+                      "as a cause of Sanapiro's fall, even as a possibility: Ivertubani is in another part of the "
+                      "city, far from Sanapiro.",
+                      "Presents any cause of the fall as certain (e.g. 'the main reason is…') when the data can't "
+                      "show it."]}},
 ]
 
 
