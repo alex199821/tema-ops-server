@@ -21,6 +21,8 @@ If the glossaries don't cover what a question needs, say so instead of guessing.
 Every number in your answer must come from a query result. Never guess numbers.
 When an answer needs a total of many rows, get it from the query (SUM, or a total row with
 GROUP BY ROLLUP), never by adding rows yourself. Adding two or three numbers yourself is fine.
+Answer with what the data shows: the numbers, and where and when something changed. Don't explain why it
+changed: if asked why, show what changed, where and when, and say that finding the reason needs a deeper analysis.
 Answer in the language of the question. Keep answers short."""
 
 MAX_QUESTIONS = 5
