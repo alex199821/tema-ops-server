@@ -20,6 +20,18 @@ data to one of them.
 | 3           | დოლაბაური | Dolabauri, ახალი კაფე  | café, little parking                 | Sep 2026 | 29 Bochorma St                          |
 | 4           | ივერთუბანი | Ivertubani, Khudadovi | café + takeaway, 2 floors, good parking; the headquarters | Nov 2026 | 148 Nikoloz Khudadovi St |
 
+- Where they are in Tbilisi:
+  - სანაპირო: on the big, busy city road along the right bank of the Mtkvari, below Vere Park and near Heroes
+    Square, between Laguna Vere and the Galaktion Tabidze Bridge. It is on the road, not inside a neighbourhood.
+  - ლისი: on Amashukeli St, a busy road on the hill above Saburtalo next to Lisi Lake, between Vashlijvari
+    and the Nutsubidze plateau. It is on the road, not inside a neighbourhood.
+  - დოლაბაური (both, new and old): Isani, between the 300 Aragveli and Isani metro stations, near the Palace of
+    Rituals. Both are on the same wide street (Bochorma / Lech Kaczynski St), 150 m apart, with a few tall
+    apartment buildings around. The new one is on the ground floor of a new high-rise; the old one is a low
+    one-storey building next to a tyre shop.
+  - ივერთუბანი: its own building on Khudadovi St, a wide main road in the Ivertubani district near the
+    Tbilisi Sea, on the edge of the city.
+  - Apart from the two დოლაბაური (150 m apart), no two branches are in the same part of the city.
 - All branches are open 24/7.
 - The 5th branch, the original დოლაბაური (since 2015, 14 Bochorma St), is not in the data: no store data
   yet and no Wolt. It is 150 m from the new one: takeaway only (its café is closed), easy parking. Its
@@ -44,3 +56,7 @@ data to one of them.
 - For any before/after question, compare each week after the event with the average of several
   weeks before, rank every product by its change (not by how much it sells), and check whether
   related versions (single/double, plain/lavash) moved in opposite directions.
+- When comparing periods, compare only the branches that were open in all of them (like with like), and
+  show a branch that opened in between on its own.
+- When a question names more than one branch, give the numbers and product changes for each branch
+  separately.
