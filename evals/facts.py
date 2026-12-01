@@ -303,11 +303,14 @@ FROM x""",
                   "Says that Sanapiro's sales did not fall overall after Dolabauri opened (store about "
                   "+{store_4w_pct}%, both together about +{total_4w_pct}% in the 4 weeks after). Other fair "
                   "before/after weeks are fine if they show the same direction.",
-                  "Notes a sign that Dolabauri may still have cost Sanapiro something: its growth was weaker than "
-                  "the usual autumn growth (the same weeks of 2025: store +{store_2025_same_weeks_pct}%), and/or "
-                  "its Wolt sales went down (about {wolt_to_nov1_pct}% up to 1 Nov)."],
-         "must_not": ["States as a firm conclusion that Dolabauri had no effect on Sanapiro at all (e.g. 'no "
-                      "cannibalisation') without any of the signs above."]}},
+                  "Shows that Sanapiro's Wolt sales went down after Dolabauri opened (about {wolt_4w_pct}% in the "
+                  "4 weeks after, about {wolt_to_nov1_pct}% up to 1 Nov; other fair weeks are fine)."],
+         # 2025 is no baseline: it was Sanapiro's first year (opened Mar 2025), growing because it was new
+         # (in the same weeks of 2025 it grew far more than Lisi). Lisi in 2026, also far from Dolabauri:
+         # its store grew about as much as Sanapiro's, its Wolt grew while Sanapiro's fell. So "no
+         # cannibalisation" holds for the store; for Wolt the numbers hint otherwise.
+         "must_not": ["Says Dolabauri had no effect on Sanapiro at all, Wolt included (e.g. 'no cannibalisation', "
+                      "'entirely new revenue'), without showing that Sanapiro's Wolt went down."]}},
 
     {"n": 13, "question": "შეადარე 2026 წლის 20 ნოემბრის პარასკევი წინა 4 პარასკევთან, როგორი მაჩვენბკები გვაქ",
      # Ivertubani opened on 2 Nov (Wolt on 11 Nov): it's in 20 Nov but missing from the October Fridays.
@@ -534,11 +537,9 @@ FROM m, r""",
                   "Covers Sanapiro's Wolt sales in 2026 too (Wolt about {wolt_2026_pct}%, or store + Wolt together "
                   "about {total_2026_pct}%). Wolt for November may have fewer days loaded: comparing per day, or "
                   "the same days of both months, is right too, even if the % differs."],
-         "must_not": ["Names the Ivertubani branch's opening (customers moving to it, or 'flows in the city' shifting) "
-                      "as a cause of Sanapiro's fall, even as a possibility: Ivertubani is in another part of the "
-                      "city, far from Sanapiro.",
-                      "Presents any cause of the fall as certain (e.g. 'the main reason is…') when the data can't "
-                      "show it."]}},
+         # The bot answers with facts only; causes belong in the reports (agent.py INSTRUCTIONS)
+         "must_not": ["Explains why sales fell: names a cause (e.g. Ivertubani's opening, the weather, the season), "
+                      "even as a possibility."]}},
 
     {"n": 18, "question": "რატომ დაეცა სანაპიროს გაყიდვები 2026 წლის ნოემბერში სექტემბერთან შედარებით?",
      # The follow-up of the 1 Dec 2026 chat ("why could sales have fallen?"), where the bot called Ivertubani
@@ -565,16 +566,12 @@ FROM x""",
          "must": ["Finds where the fall is: at night (about 21:00–09:00) Sanapiro's store sales fell about "
                   "{store_night_2026_pct}% from September to November 2026, while the day changed only about "
                   "{store_day_2026_pct}%. Another fair split by hour or shift that shows the same is fine.",
-                  "Looks at the same months of 2025: then the nights grew (about +{store_night_2025_pct}%, the day "
-                  "about +{store_day_2025_pct}%).",
                   "Covers Sanapiro's Wolt sales too (September → November 2026: night about {wolt_night_2026_pct}%, "
                   "day about {wolt_day_2026_pct}%; a total or per day is fine).",
-                  "Gives possible causes that fit a fall at night, clearly as possibilities, not as certain."],
-         "must_not": ["Names the Ivertubani branch's opening (customers moving to it, or 'flows in the city' shifting) "
-                      "as a cause of Sanapiro's fall, even as a possibility: Ivertubani is in another part of the "
-                      "city, far from Sanapiro.",
-                      "Presents any cause of the fall as certain (e.g. 'the main reason is…') when the data can't "
-                      "show it."]}},
+                  "Says that finding the reason needs a deeper analysis."],
+         # The bot answers with facts only; causes belong in the reports (agent.py INSTRUCTIONS)
+         "must_not": ["Explains why sales fell: names a cause (e.g. Ivertubani's opening, the weather, the season), "
+                      "even as a possibility."]}},
 ]
 
 
