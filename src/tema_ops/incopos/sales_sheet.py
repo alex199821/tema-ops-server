@@ -17,7 +17,7 @@ It never clears the tab (except the very first time); it only adds and updates:
 So whatever people change in past months stays, and so do notes and colours anywhere.
 
 Nino's formulas: შემოსავალი = გაყიდული × ფასი, მოგება = გაყიდული × (ფასი − თვითღირებულება).
-A day = 21:00 the evening before -> 21:00, like the cash book (night + day shift).
+A day = a calendar day, 00:00 -> 24:00.
 Needs SALES_SHEET_ID, and SALES_SHEET_TAB_<BRANCH> (the branch's key in branches.py, e.g.
 SALES_SHEET_TAB_LISI) for each branch to write: the tab's id (the number after gid= in the
 tab's link, so renaming the tab is fine) or its name. A branch without one is skipped.
@@ -60,12 +60,11 @@ DARK_GREEN = {"red": 0.2, "green": 0.6, "blue": 0.4}     # the totals at the bot
 BLUE = {"red": 0.07, "green": 0.33, "blue": 0.8}         # the link to the newest month
 FILL = {"money": YELLOW, "profit": GREEN, "total_money": DARK_GREEN, "total_profit": DARK_GREEN}
 
-# A day is like the cash book: 21:00 the evening before -> 21:00 (night + day shift).
-# Adding 3 hours moves 21:00 to midnight, so ::date gives the day.
-DAY = "(s.paid_at + interval '3 hours')::date"
+# A day is a calendar day: 00:00 -> 24:00 (paid_at is already Tbilisi time).
+DAY = "s.paid_at::date"
 
 # The day of the newest receipt: still going on (or not fully loaded), so only days before it count
-NEWEST_SQL = "SELECT (max(paid_at) + interval '3 hours')::date FROM incopos.sales WHERE branch_id = %(branch)s"
+NEWEST_SQL = "SELECT max(paid_at)::date FROM incopos.sales WHERE branch_id = %(branch)s"
 
 MONTHS_SQL = f"""
 SELECT DISTINCT date_trunc('month', {DAY})::date
@@ -113,7 +112,7 @@ GROUP BY 1, 2
 """
 
 NOTES = {
-    "product": "დღე = წინა დღის 21:00-დან ამ დღის 21:00-მდე (ღამის და დღის ცვლა), როგორც სალაროს წიგნში.\n"
+    "product": "დღე = 00:00-დან 24:00-მდე.\n"
                "ყოველ ღამე რობოტი ახლებს მხოლოდ ბოლო თვის IncoPOS-ის უჯრებს (ფასი, გაყიდული დღეებში, "
                "თვითღირებულება). გასული თვეები არ იცვლება: იქ შეგიძლიათ ხელით შეცვალოთ.",
     "cost": "ბოლო თვეში: ჩანართიდან „თვითღირებულებები“ (ყოველ ღამე).\n"
@@ -437,10 +436,10 @@ def update_branch(sheet, conn, branch_id: int, view, costs: dict, day: datetime.
                 "note": ""}]}],
             "fields": "userEnteredValue,userEnteredFormat.textFormat,note"}}
 
-    # 6. The IncoPOS cells: new months, the newest month, and the month(s) of --day
+    # 6. The IncoPOS cells: new months, the newest month, and the month of --day
     refresh = set(new_months) | {newest_label}
     if day:
-        refresh |= {month_label(d.replace(day=1)) for d in (day, day + datetime.timedelta(days=1))} & set(tab.months)
+        refresh |= {month_label(day.replace(day=1))} & set(tab.months)
     for label in refresh:
         month = label_month(label)
         when = {**until, "start": month, "end": next_month(month)}
