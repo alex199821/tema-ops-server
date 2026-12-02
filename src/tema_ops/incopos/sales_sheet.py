@@ -54,6 +54,7 @@ MONEY = {"numberFormat": {"type": "NUMBER", "pattern": "0.00;-0.00;;@"}}
 BOLD = {"textFormat": {"bold": True}}
 TITLE = {"red": 0.85, "green": 0.85, "blue": 0.85}       # month title row
 SEPARATOR = {"red": 0.4, "green": 0.4, "blue": 0.4}      # the column between months
+WHITE = {"red": 1, "green": 1, "blue": 1}
 YELLOW = {"red": 1, "green": 0.8, "blue": 0}             # ნავაჭრი rows (colours from Nino's file)
 GREEN = {"red": 0, "green": 1, "blue": 0}                # მოგება rows
 DARK_GREEN = {"red": 0.2, "green": 0.6, "blue": 0.4}     # the totals at the bottom
@@ -63,8 +64,8 @@ FILL = {"money": YELLOW, "profit": GREEN, "total_money": DARK_GREEN, "total_prof
 # A day is a calendar day: 00:00 -> 24:00 (paid_at is already Tbilisi time).
 DAY = "s.paid_at::date"
 
-# The day of the newest receipt: still going on (or not fully loaded), so only days before it count
-NEWEST_SQL = "SELECT max(paid_at)::date FROM incopos.sales WHERE branch_id = %(branch)s"
+# The day after the newest receipt: the 01:00 job loads whole calendar days, so the newest day is complete
+NEWEST_SQL = "SELECT max(paid_at)::date + 1 FROM incopos.sales WHERE branch_id = %(branch)s"
 
 MONTHS_SQL = f"""
 SELECT DISTINCT date_trunc('month', {DAY})::date
@@ -323,7 +324,9 @@ def month_head(label: str, col: Columns) -> dict:
 def month_formats(tab: Tab, col: Columns, sheet_id: int) -> list:
     """Colours, number formats, widths and notes of one month's columns."""
     rows = len(tab.rows)
-    out = [{"mergeCells": {"range": _range(sheet_id, 1, col.first, 1, col.first + SECTION - 1), "mergeType": "MERGE_ALL"}},
+    # White first: columns added at the end copy the look of the last column (the dark separator)
+    out = [_style(sheet_id, 1, col.first, rows, col.first + SECTION - 1, {"backgroundColor": WHITE}),
+           {"mergeCells": {"range": _range(sheet_id, 1, col.first, 1, col.first + SECTION - 1), "mergeType": "MERGE_ALL"}},
            _style(sheet_id, 1, col.first, 1, col.first + SECTION - 1,
                   {"backgroundColor": TITLE, "textFormat": {"bold": True, "fontSize": 12}}),
            _style(sheet_id, HEAD, col.first, HEAD, col.first + SECTION - 1, BOLD),
