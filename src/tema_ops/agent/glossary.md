@@ -42,7 +42,7 @@ data to one of them.
 - Shifts: day = 09:00–20:59, night = 21:00–08:59.
   A night shift belongs to the date it started.
 - Data is loaded once a day, for the previous day: store sales (IncoPOS) at 01:00,
-  Wolt at 12:00. So the newest day in the database is often not yesterday.
+  Wolt at 08:00. So the newest day in the database is often not yesterday.
   The newest day of each source is given at the end of these instructions.
 - No rows means "no data", not zero (e.g. `SUM` over no rows is empty, not 0).
   Say so instead of answering 0.
@@ -54,8 +54,8 @@ data to one of them.
   wraps and lavash. Not salads, fries, sauces or drinks. Each department's product list
   below marks which of its products these are.
 - For any before/after question, compare each week after the event with the average of several
-  weeks before, rank every product by its change (not by how much it sells), and check whether
-  related versions (single/double, plain/lavash) moved in opposite directions.
+  weeks before, show the store and Wolt separately, rank every product by its change (not by how much
+  it sells), and check whether related versions (single/double, plain/lavash) moved in opposite directions.
 - When comparing periods, compare only the branches that were open in all of them (like with like), and
   show a branch that opened in between on its own.
 - When a question names more than one branch, give the numbers and product changes for each branch

@@ -7,7 +7,7 @@ the Excel always look the same, and a change to the Excel shows up in the sheet 
 Nobody types into this sheet, so every run rebuilds each of its tabs from scratch, one tab at a time
 (a tab is either fully rebuilt or left as it was). Tabs that are not in the Excel are left alone;
 only the empty "Sheet1" a new Google Sheet comes with is deleted.
-Runs as the last step of wolt/daily_update.py (cron 12:00), after the day's orders are loaded.
+Runs as the last step of wolt/daily_update.py (cron 08:00), after the day's orders are loaded.
 Needs WOLT_SHEET_ID in .env (without it, it does nothing). The robot (tema-ops-vm) must be Editor.
 
 Usage:
