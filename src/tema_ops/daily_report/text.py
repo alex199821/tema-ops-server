@@ -144,11 +144,13 @@ def ai_lines(flags: list, model=None) -> tuple:
 
 
 def write(numbers: dict, ai: bool = True) -> dict:
-    """Adds the message to the day's numbers: "message", and "message_notes" (who wrote the lines, and why
-    the code did if it did). ai=False: only the code lines, no Gemini call."""
+    """Adds the message to the day's numbers: "message", "message_lines" (the change lines alone, for the
+    WhatsApp template) and "message_notes" (who wrote the lines, and why the code did if it did).
+    ai=False: only the code lines, no Gemini call."""
     shown = numbers["flags"][:MAX_LINES]
     lines, notes = ai_lines(shown) if shown and ai else ([describe(f) for f in shown], [])
     numbers["message"] = message(numbers, lines)
+    numbers["message_lines"] = lines
     numbers["message_notes"] = notes
     return numbers
 

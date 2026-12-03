@@ -1,15 +1,35 @@
-"""Step 5 of the daily report: send the PDF with the message as its caption, one WhatsApp bubble.
+"""Step 5 of the daily report: send the PDF and the message on WhatsApp, with an approved Utility template.
 
-For now a free-form message: it only arrives inside WhatsApp's 24-hour window (the person wrote to the
-bot in the last 24 hours). The approved templates for a first message come next.
+A template is the only way to message someone who hasn't written to the bot in the last 24 hours. Its text
+is fixed (approved by Meta); code fills in the date, the change lines and the Wolt rating lines. A fill-in
+can't hold a line break or be empty, so there is one template per number of change lines:
+daily_report_quiet (none), daily_report_1 … daily_report_5. Their text is the same as text.message().
+The PDF goes in as the template's document header.
+
 Goes to REPORT_TO in .env (comma-separated), else to the first WHATSAPP_ALLOWED_NUMBERS.
+If Meta hasn't approved the template, it refuses the message and this raises (run_job.py reports it).
 """
+import datetime
 import os
 from pathlib import Path
 
 import httpx
 
-CAPTION_MAX = 1024  # WhatsApp's limit for a document caption
+from tema_ops.daily_report.text import MONTHS, WEEKDAYS, stars
+
+LANGUAGE = "ka"
+NO_RATINGS = "⭐ Wolt: შეფასება არ ყოფილა"  # a fill-in can't be empty
+NOTHING = "—"
+
+
+def body(changes: int) -> str:
+    """The body text of the template, exactly as submitted to Meta on 3 Dec 2026."""
+    end = "📎 დეტალური რეპორტი მიმაგრებულია PDF ფაილად.\n\nთუ დამატებითი კითხვები ან თხოვნები გაქვთ, აქ ვარ, რომ დაგეხმაროთ!"
+    if changes == 0:
+        return "თემა · {{1}}\n\n✅ ყველა ფილიალი სტაბილურია.\n{{2}}\n\n" + end
+    numbered = "\n".join(f"{i}. {{{{{i + 1}}}}}" for i in range(1, changes + 1))
+    return (f"თემა · {{{{1}}}}\n\n⚠️ {changes} ცვლილება:\n{numbered}\n\n{{{{{changes + 2}}}}}\n{{{{{changes + 3}}}}}\n\n"
+            "დანარჩენი სტაბილურია ✅\n% — წინა 4 კვირის იმავე დღის საშუალოსთან შედარებით\n\n" + end)
 
 
 def recipients() -> list:
@@ -17,16 +37,32 @@ def recipients() -> list:
     return [n.strip() for n in numbers.split(",") if n.strip()]
 
 
-def send(pdf: Path, caption: str, to: str) -> str:
-    """Uploads the PDF to Meta and sends it with the caption; returns Meta's message id."""
+def template(numbers: dict) -> tuple:
+    """(template name, its body fill-ins in order) for the day's message."""
+    day = datetime.date.fromisoformat(numbers["day"])
+    date = f"{day.day} {MONTHS[day.month - 1]} {day.year}, {WEEKDAYS[day.weekday()]}"
+    lines = numbers["message_lines"]
+    if not lines:
+        return "daily_report_quiet", [date, (stars(numbers["wolt"], quiet=True) or [NO_RATINGS])[0]]
+    rating = (stars(numbers["wolt"], quiet=False) + [NOTHING])[:2]  # without Wolt data there is only 1 line
+    return f"daily_report_{len(lines)}", [date, *lines, *rating]
+
+
+def send(pdf: Path, numbers: dict, to: str) -> str:
+    """Uploads the PDF to Meta and sends the day's template with it; returns Meta's message id."""
     base = f"https://graph.facebook.com/v25.0/{os.environ['WHATSAPP_PHONE_NUMBER_ID']}"
     headers = {"Authorization": f"Bearer {os.environ['WHATSAPP_TOKEN']}"}
     up = httpx.post(f"{base}/media", headers=headers, timeout=60,
                     data={"messaging_product": "whatsapp", "type": "application/pdf"},
                     files={"file": (pdf.name, pdf.read_bytes(), "application/pdf")})
     up.raise_for_status()
+    name, fills = template(numbers)
     sent = httpx.post(f"{base}/messages", headers=headers, timeout=60, json={
-        "messaging_product": "whatsapp", "to": to, "type": "document",
-        "document": {"id": up.json()["id"], "filename": f"Tema · {pdf.stem}.pdf", "caption": caption[:CAPTION_MAX]}})
-    sent.raise_for_status()
+        "messaging_product": "whatsapp", "to": to, "type": "template",
+        "template": {"name": name, "language": {"code": LANGUAGE}, "components": [
+            {"type": "header", "parameters": [{"type": "document", "document": {
+                "id": up.json()["id"], "filename": f"Tema · {pdf.stem}.pdf"}}]},
+            {"type": "body", "parameters": [{"type": "text", "text": f} for f in fills]}]}})
+    if sent.is_error:
+        raise RuntimeError(f"Meta refused {name}: {sent.status_code} {sent.text[:400]}")
     return sent.json()["messages"][0]["id"]

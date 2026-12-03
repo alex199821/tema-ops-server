@@ -44,7 +44,7 @@ def main():
     if args.send:
         from tema_ops.daily_report.send import recipients, send
         for to in recipients():
-            print(f"sent to …{to[-3:]}: {send(Path(numbers['pdf']), numbers['message'], to)}")
+            print(f"sent to …{to[-3:]}: {send(Path(numbers['pdf']), numbers, to)}")
 
 
 if __name__ == "__main__":
