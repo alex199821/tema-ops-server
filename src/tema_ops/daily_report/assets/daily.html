@@ -1,0 +1,204 @@
+{#- The daily report, filled by pdf.py. Sizes in pt, from the Figma pages (A4 = 595 × 842 pt). -#}
+{%- macro chg(x) -%}
+{%- if x -%}
+<span class="chg {{ x.dir|lower }}"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="{{ c[x.dir|lower] }}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">{{ icons[x.dir]|safe }}</svg>{{ x.text }}</span>
+{%- else -%}<span class="dash">—</span>{%- endif -%}
+{%- endmacro -%}
+{%- macro rest_line(rest) -%}
+<p class="rest"><span class="rest-label">ნაკლებად გაყიდვადი (ცალი, ყველა ფილიალი):</span>
+{%- for name, n in rest %} {{ name }} <b>{{ n }}</b>{% if not loop.last %} ·{% endif %}{% endfor %}</p>
+{%- endmacro -%}
+{%- macro product_section(s, first=False) -%}
+<section class="product{% if first %} new-page{% endif %}">
+  <h3>{{ s.title }}</h3>
+  {% if s.note %}<p class="small">{{ s.note }}</p>{% endif %}
+  {% if s.rows %}
+  <table class="t">
+    <colgroup><col style="width:139pt">{% for h in product_heads %}<col style="width:72pt">{% endfor %}</colgroup>
+    <tr class="head"><th>პროდუქტი</th>{% for h in product_heads %}<th>{{ h }}</th>{% endfor %}</tr>
+    {% for r in s.rows %}
+    <tr><td class="name">{{ r.name }}</td>
+      {% for x in r.cells %}<td>{% if x %}<span class="n">{{ x.num }}</span>{{ chg(x.change) }}{% else %}<span class="dash">—</span>{% endif %}</td>{% endfor %}
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {% if s.rest %}{{ rest_line(s.rest) }}{% endif %}
+</section>
+{%- endmacro -%}
+<!doctype html>
+<html lang="ka">
+<head>
+<meta charset="utf-8">
+<title>დღის რეპორტი · {{ date }}</title>
+<style>
+@font-face { font-family: Archivo; src: url(fonts/Archivo-Regular.ttf); font-weight: 400; }
+@font-face { font-family: Archivo; src: url(fonts/Archivo-SemiBold.ttf); font-weight: 600; }
+@font-face { font-family: Archivo; src: url(fonts/Archivo-ExtraBold.ttf); font-weight: 800; }
+@font-face { font-family: NotoGeo; src: url(fonts/NotoSansGeorgian-Regular.ttf); font-weight: 400; }
+@font-face { font-family: NotoGeo; src: url(fonts/NotoSansGeorgian-SemiBold.ttf); font-weight: 600; }
+@font-face { font-family: NotoGeo; src: url(fonts/NotoSansGeorgian-Bold.ttf); font-weight: 700; }
+@font-face { font-family: NotoGeo; src: url(fonts/NotoSansGeorgian-Black.ttf); font-weight: 800; }
+@font-face { font-family: NotoGeoBlack; src: url(fonts/NotoSansGeorgian-Black.ttf); }
+@font-face { font-family: Bowlby; src: url(fonts/BowlbyOne-Regular.ttf); }
+
+@page {
+  size: 595pt 842pt;
+  margin: 79pt 48pt 62pt 48pt;
+  background: {{ c.page }};
+  font-family: Archivo, NotoGeo;
+  font-size: 8pt; line-height: 11pt; color: {{ c.secondary }};
+  @top-left { content: element(logo); vertical-align: top; padding-top: 28pt; }
+  @top-right { content: "{{ date }}"; vertical-align: top; padding-top: 45pt; text-align: right; }
+  @bottom-left { content: "დღის რეპორტი · {{ date }}"; vertical-align: top; padding-top: 23pt; }
+  @bottom-right { content: counter(page) " / " counter(pages); vertical-align: top; padding-top: 23pt; text-align: right; }
+}
+html { background: {{ c.page }}; }
+body { margin: 0; font-family: Archivo, NotoGeo; font-size: 9pt; line-height: 13pt; color: {{ c.text }}; }
+.logo { position: running(logo); }
+.logo svg { display: block; width: 124pt; height: 28.35pt; }
+p { margin: 0; }
+section { margin: 0 0 16pt; }
+.new-page { break-before: page; }
+.display { font-family: Bowlby, NotoGeoBlack; font-weight: 400; letter-spacing: 0.3pt; color: {{ c.text }}; margin: 0; }
+h1.display { font-size: 24pt; line-height: 28pt; margin: 4pt 0; }
+h2.display { font-size: 18pt; line-height: 22pt; margin: 0 0 8pt; }
+h3 { font-family: Archivo, NotoGeo; font-weight: 700; font-size: 11pt; line-height: 15pt; margin: 0 0 4pt; }
+.kicker { font-weight: 600; font-size: 11pt; line-height: 15pt; color: {{ c.secondary }}; }
+.small { font-size: 8pt; line-height: 11pt; color: {{ c.secondary }}; }
+
+/* what changed */
+.lines p { font-size: 10pt; line-height: 15pt; margin: 0 0 4pt; }
+.lines .warning { color: {{ c.warning }}; }
+.lines span.up, .lines span.down, .lines span.flat { font-weight: 600; }
+.up { color: {{ c.up }}; } .down { color: {{ c.down }}; } .flat { color: {{ c.flat }}; }
+
+/* stat tiles */
+table.stats { width: 499pt; border-collapse: collapse; table-layout: fixed; margin: 0 0 8pt; }
+td.stat { width: 158pt; vertical-align: top; border-top: 0.5pt solid {{ c.border }}; padding: 8pt 0 0 0; }
+td.gap { width: 12.5pt; }
+.stat .label { font-weight: 600; font-size: 8pt; line-height: 11pt; color: {{ c.secondary }}; margin-bottom: 2pt; }
+.stat .value { font-weight: 800; font-size: 24pt; line-height: 28pt; letter-spacing: -0.3pt; margin-bottom: 2pt; }
+.stat .caption { font-size: 8pt; line-height: 13pt; color: {{ c.secondary }}; margin-left: 4pt; }
+.stat .second { padding-top: 4pt; }
+.stat .second .label { margin-bottom: 1pt; }
+.stat .second .v { font-weight: 600; margin-right: 4pt; }
+
+/* tables */
+table.t { width: 499pt; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
+table.t tr.head { background: {{ c.surface }}; }
+table.t th { padding: 4pt; font-weight: 600; font-size: 8pt; line-height: 11pt;
+             color: {{ c.secondary }}; text-align: right; }
+table.t tr { border-bottom: 0.5pt solid {{ c.border }}; }
+table.t tr.head { border-bottom: none; }
+table.t td { padding: 2.5pt 4pt 2.5pt 4pt; text-align: right; white-space: nowrap; font-weight: 600; }
+table.t th:first-child, table.t td:first-child { text-align: left; }
+table.t td.name { font-weight: 400; white-space: normal; }
+table.t tr { break-inside: avoid; }
+table.t tr.total { border-bottom: none; }
+table.t tr.total td { font-weight: 600; }
+table.t tr.first-total { border-top: 1pt solid {{ c.text }}; }
+.chg { font-weight: 600; white-space: nowrap; }
+.n + .chg { margin-left: 4pt; }
+.ic { width: 7pt; height: 7pt; margin-right: 2pt; vertical-align: 0; }
+.dash { color: {{ c.secondary }}; font-weight: 400; }
+.store-note { margin-top: 8pt; }
+
+/* reviews */
+.review { margin-top: 8pt; }
+.review b { font-family: NotoGeo; font-weight: 700; }
+.star { width: 8pt; height: 8pt; vertical-align: -0.5pt; }
+.tag { border: 0.62pt solid {{ c.border }}; padding: 1pt 5pt; margin-left: 6pt; font-size: 8pt; line-height: 11pt; }
+
+/* products */
+.rest { font-size: 9pt; line-height: 14pt; margin-top: 4pt; }
+.rest-label { font-weight: 600; color: {{ c.secondary }}; }
+.rest b { font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="logo">{{ logo|replace('#DA3533', ridge)|safe }}</div>
+
+<!-- page 1 -->
+<section>
+  <p class="kicker">დღის რეპორტი</p>
+  <h1 class="display">{{ title }}</h1>
+  <p class="small">{{ compare_note }}</p>
+</section>
+
+<section>
+  <h2 class="display">{{ "რა შეიცვალა"|caps }}</h2>
+  <div class="lines">
+    {% for line in lines %}
+    <p{% if line.warning %} class="warning"{% endif %}>{% for text, cls in line.parts %}{% if cls %}<span class="{{ cls }}">{{ text }}</span>{% else %}{{ text }}{% endif %}{% endfor %}</p>
+    {% else %}
+    <p>ყველა ფილიალი სტაბილურია.</p>
+    {% endfor %}
+  </div>
+</section>
+
+<section>
+  <h2 class="display">{{ "ფილიალი"|caps }}</h2>
+  <table class="stats"><tr>
+    {% for s in stats %}
+    <td class="stat">
+      <p class="label">{{ s.label }}</p>
+      <p class="value">{{ s.value }}</p>
+      <p>{{ chg(s.change) }}<span class="caption">{{ s.caption }}</span></p>
+      {% if s.second %}
+      <div class="second">
+        <p class="label">{{ s.second.label }}</p>
+        <p><span class="v">{{ s.second.value }}</span>{{ chg(s.second.change) }}</p>
+      </div>
+      {% endif %}
+    </td>
+    {% if not loop.last %}<td class="gap"></td>{% endif %}
+    {% endfor %}
+  </tr></table>
+  <table class="t">
+    <colgroup><col style="width:140pt"><col style="width:78pt"><col style="width:64pt"><col style="width:64pt"><col style="width:64pt"><col style="width:89pt"></colgroup>
+    <tr class="head"><th>ფილიალი</th><th>შემოსავალი</th><th>ცვლილება</th><th>ჩეკები</th><th>ცვლილება</th><th>საშ. ჩეკი</th></tr>
+    {% for r in store_rows %}
+    <tr class="{% if r.total %}total{% endif %}{% if r.first_total %} first-total{% endif %}">
+      <td class="name">{{ r.cells[0] }}</td><td>{{ r.cells[1] }}</td><td>{{ chg(r.cells[2]) }}</td>
+      <td>{{ r.cells[3] }}</td><td>{{ chg(r.cells[4]) }}</td><td>{{ r.cells[5] }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  <p class="small store-note">{{ branch_note }}</p>
+</section>
+
+<section>
+  <h2 class="display">WOLT</h2>
+  {% if wolt_rows %}
+  <table class="t">
+    <colgroup><col style="width:140pt"><col style="width:78pt"><col style="width:64pt"><col style="width:64pt"><col style="width:64pt"><col style="width:89pt"></colgroup>
+    <tr class="head"><th>ფილიალი</th><th>შემოსავალი</th><th>ცვლილება</th><th>შეკვეთები</th><th>ცვლილება</th><th>კარგი / ცუდი</th></tr>
+    {% for r in wolt_rows %}
+    <tr class="{% if r.total %}total{% endif %}{% if r.first_total %} first-total{% endif %}">
+      <td class="name">{{ r.cells[0] }}</td><td>{{ r.cells[1] }}</td><td>{{ chg(r.cells[2]) }}</td>
+      <td>{{ r.cells[3] }}</td><td>{{ chg(r.cells[4]) }}</td><td>{{ r.cells[5] }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% for r in bad_reviews %}
+  <p class="review"><b>ცუდი შეფასება:</b> {{ r.where }}{{ star|safe }}{{ r.after }}{% for t in r.tags %}<span class="tag">{{ t }}</span>{% endfor %}</p>
+  {% else %}
+  <p class="review">ცუდი შეფასება არ ყოფილა.</p>
+  {% endfor %}
+  {% else %}
+  <p>Wolt: ამ დღის მონაცემები არ გვაქვს.</p>
+  {% endif %}
+</section>
+
+<!-- page 2 -->
+<section class="new-page">
+  <h2 class="display">{{ "პროდუქტები"|caps }}</h2>
+  <p class="small">{{ products_note }}</p>
+</section>
+{% for s in page2 %}{{ product_section(s) }}{% endfor %}
+
+<!-- page 3 -->
+{% for s in page3 %}{{ product_section(s, first=loop.first) }}{% endfor %}
+</body>
+</html>

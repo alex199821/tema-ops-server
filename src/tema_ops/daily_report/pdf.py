@@ -1,0 +1,328 @@
+"""Step 4 of the daily report: the PDF attached to Nino's WhatsApp message, in the Figma design
+("Tema design system" → "Direction 1: Night poster" → Daily report / A4 / 1-3).
+
+It only shows numbers that day_numbers.py and flags.py worked out: code formats every number, no AI.
+- Page 1: what changed (the same flags as the message, with exact numbers), store, Wolt, bad reviews.
+- Page 2: Tema's food and coffee. Page 3: Tema's drinks and the bought-in drinks.
+  A product gets a table row if it normally sells more than 10 a day; the rest go on one line under it.
+- DARK = True gives the black pages, False the white ones (or --light on the command line).
+
+WeasyPrint turns the HTML template (assets/daily.html) into the PDF. It needs Pango on the machine
+(Homebrew on a Mac, apt on the server). The fonts are in fonts/ (Archivo, Bowlby One, Noto Sans Georgian).
+
+Usage (from the saved day file, no database, no AI):
+  uv run python src/tema_ops/daily_report/pdf.py --day 2026-11-30            (reports/daily/2026-11-30.pdf)
+  uv run python src/tema_ops/daily_report/pdf.py --day 2026-11-30 --light
+"""
+import argparse
+import datetime
+import json
+import os
+import sys
+from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+from tema_ops.daily_report.flags import MAX_LINES, OWN_NAMES
+from tema_ops.daily_report.text import MONTHS, WEEKDAYS
+
+DARK = True  # True: black pages (the default); False: white pages
+
+HERE = Path(__file__).parent
+TABLE_MIN = 10  # a product gets a table row if it normally sells more than this a day
+
+COLORS = {  # the Figma variables (Color/...) in the Black and White modes
+    True: {"page": "#181717", "surface": "#252323", "text": "#FFFFFF", "secondary": "#8E8989",
+           "border": "#3D3A3A", "up": "#84987F", "down": "#C8623A", "flat": "#8E8989", "warning": "#F2A91F"},
+    False: {"page": "#FFFFFF", "surface": "#F3F1F0", "text": "#181717", "secondary": "#5E5959",
+            "border": "#DAD6D5", "up": "#4E6649", "down": "#A8461F", "flat": "#5E5959", "warning": "#8A6416"},
+}
+RIDGE = "#DA3533"  # the logo's red ridge, the same on black and white
+
+# the product sections: (page, title, which products)
+SECTIONS = [
+    (2, "მზა პროდუქცია", lambda p: p["group"] in ("მზა პროდუქცია", "სენდვიჩები")),
+    (2, "ყავა", lambda p: p["group"] == "ყავა"),
+    (3, "თემას სასმელები", lambda p: p["name"] in OWN_NAMES),
+    (3, "ნაყიდი სასმელები", lambda p: p["name"] not in OWN_NAMES
+     and p["group"] in ("გამაგრილებელი სასმელები", "ცივი სასმელები", "ალკო", "რედბული")),
+]
+BOUGHT_NOTE = "მხოლოდ ცნობისთვის: თემას პროდუქცია არ არის და შეტყობინებაში არ შედის."
+# The old Dolabauri branch is not in IncoPOS yet; remove this line once its data is loaded.
+OLD_DOLABAURI_NOTE = "ძველი დოლაბაური: IncoPOS-ის მონაცემები ჯერ არ არის."
+
+WEEKDAYS_OF = ["ორშაბათის", "სამშაბათის", "ოთხშაბათის", "ხუთშაბათის", "პარასკევის", "შაბათის", "კვირის"]
+MONTHS_ON = ["იანვარს", "თებერვალს", "მარტს", "აპრილს", "მაისს", "ივნისს", "ივლისს", "აგვისტოს", "სექტემბერს",
+             "ოქტომბერს", "ნოემბერს", "დეკემბერს"]  # "2 ნოემბერს გაიხსნა"
+MONTHS_FROM = ["იანვრიდან", "თებერვლიდან", "მარტიდან", "აპრილიდან", "მაისიდან", "ივნისიდან", "ივლისიდან",
+               "აგვისტოდან", "სექტემბრიდან", "ოქტომბრიდან", "ნოემბრიდან", "დეკემბრიდან"]  # "11 ნოემბრიდან"
+BRANCHES_OF = {"სანაპირო": "სანაპიროს", "ლისი": "ლისის", "დოლაბაური": "დოლაბაურის", "ივერთუბანი": "ივერთუბნის"}
+TAGS = {"FLAVOUR": "გემო", "TEXTURE": "კონსისტენცია", "PORTION_SIZE": "პორციის ზომა"}  # Wolt's review tags
+
+ICONS = {  # Figma icon/arrow-up, icon/arrow-down, icon/minus (24 × 24, drawn at 7 pt)
+    "Up": '<path d="M12 20V5M18 11L12 5L6 11"/>',
+    "Down": '<path d="M12 4V19M18 13L12 19L6 13"/>',
+    "Flat": '<path d="M5 12H19"/>',
+}
+STAR = ('<svg class="star" viewBox="0 0 24 24"><path fill="{c}" d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.6 7L12 17.3'
+        ' 5.8 21l1.6-7L2 9.2l7.1-.6z"/></svg>')  # ★ is in none of the fonts
+
+
+# --- numbers (docs/report-style.md, section 4) ---
+
+def rounded(x: float, places: int = 0) -> Decimal:
+    return Decimal(str(x)).quantize(Decimal(1).scaleb(-places), ROUND_HALF_UP)
+
+
+def count(x: float) -> str:
+    """1240 -> "1 240" """
+    return f"{int(rounded(x)):,}".replace(",", " ")
+
+
+def money(x: float) -> str:
+    return count(x) + " ₾"
+
+
+def average(x: float) -> str:
+    return f"{rounded(x, 2)} ₾"
+
+
+def change(c: float | None) -> dict | None:
+    """−8.43 -> {"text": "−8.4%", "dir": "Down"}; under 1% either way is flat; None = nothing to compare with."""
+    if c is None:
+        return None
+    v = rounded(c, 1)
+    if v == 0:
+        return {"text": "0.0%", "dir": "Flat"}
+    return {"text": ("+" if v > 0 else "−") + f"{abs(v)}%", "dir": "Flat" if abs(c) < 1 else ("Up" if c > 0 else "Down")}
+
+
+def date_text(day: datetime.date) -> str:
+    return f"{day.day} {MONTHS[day.month - 1]} {day.year}"
+
+
+def capitals(text: str) -> str:
+    """Georgian letters to Mtavruli (ა -> Ა), as in the Figma title."""
+    return "".join(chr(ord(c) + 0xBC0) if "ა" <= c <= "ჺ" else c for c in text)
+
+
+def days_text(days: list) -> str:
+    """[2, 9, 16, 23 Nov 2026] -> "2, 9, 16, 23 ნოემბერი 2026"; months and years only where they change."""
+    parts, group = [], []
+    for i, d in enumerate(days):
+        group.append(str(d.day))
+        last = i == len(days) - 1
+        if last or (days[i + 1].month, days[i + 1].year) != (d.month, d.year):
+            year = f" {d.year}" if last or days[i + 1].year != d.year else ""
+            parts.append(f"{', '.join(group)} {MONTHS[d.month - 1]}{year}")
+            group = []
+    return ", ".join(parts)
+
+
+# --- page 1 ---
+
+def segments(text: str, *percents: str) -> list:
+    """A line as [(text, None), ("−27.5%", "down"), ...]: the % parts get their colour."""
+    out, rest = [], text
+    for p in percents:
+        if p and p in rest:
+            before, rest = rest.split(p, 1)
+            out += [(before, None), (p, {"Up": "up", "Down": "down", "Flat": "flat"}[change_dir(p)])]
+    return out + [(rest, None)]
+
+
+def change_dir(text: str) -> str:
+    return "Flat" if text.startswith("0.0") else ("Up" if text.startswith("+") else "Down")
+
+
+def where_text(where) -> str:
+    return "ყველა ფილიალი" if where == "all" else ", ".join(where)
+
+
+def flag_line(flag: dict, numbers: dict) -> dict:
+    """One "what changed" line of the PDF, with its exact numbers (the message has the short version)."""
+    kind, branch = flag["kind"], flag.get("branch")
+    if kind == "missing":
+        what = "არცერთი ჩეკი" if flag["source"] == "store" else "არცერთი Wolt შეკვეთა"
+        return {"warning": True, "parts": [(f"{branch}: მთელი დღე {what} — დაკეტილი იყო ან მონაცემები არ მოვიდა.", None)]}
+    if kind == "closed":
+        hours = ", ".join(f"{a:02d}:00–{b:02d}:00" for a, b in flag["hours"])
+        text, shown = f"{branch}: {hours} ფილიალი არ მუშაობდა", []
+        also = []
+        if flag["change"] is not None:
+            s, p = numbers["store"]["branches"][branch]["revenue"], change(flag["change"])["text"]
+            also.append(f"გაყიდვები {p} ({money(s['today'])}, ჩვეულებრივ: {money(s['normal'])})")
+            shown.append(p)
+        if flag.get("wolt_change") is not None:
+            w, p = numbers["wolt"]["branches"][branch]["orders"], change(flag["wolt_change"])["text"]
+            also.append(f"Wolt შეკვეთები {p} ({count(w['today'])}, ჩვეულებრივ: {count(w['normal'])})")
+            shown.append(p)
+        text += (" — " + ", ".join(also) if also else "") + "."
+        return {"warning": True, "parts": segments(text, *shown)}
+    if kind == "store":
+        s, p = numbers["store"]["branches"][branch]["revenue"], change(flag["change"])["text"]
+        text = f"{branch}: გაყიდვები {p} — {money(s['today'])} (ჩვეულებრივ: {money(s['normal'])})."
+    elif kind == "wolt":
+        p = change(flag["change"])["text"]
+        text = f"{branch}: Wolt შეკვეთები {p} — {count(flag['today'])} (ჩვეულებრივ: {count(flag['normal'])})."
+    elif kind == "product":
+        p = change(flag["change"])["text"]
+        text = (f"{where_text(flag['where'])}: {flag['product']} {p} — {count(flag['today'])} ცალი "
+                f"(ჩვეულებრივ: {count(flag['normal'])}).")
+    else:  # zero
+        p = None
+        text = f"{branch}: {flag['product']} არცერთი არ გაიყიდა (ჩვეულებრივ: {count(flag['normal'])})."
+    return {"warning": False, "parts": segments(text, p)}
+
+
+def branch_order(numbers: dict) -> list:
+    return sorted(numbers["branches"], key=lambda b: numbers["branches"][b]["id"])
+
+
+def label(branch: str, numbers: dict) -> str:
+    return f"{branch} (ახალი)" if branch in numbers["new_branches"] else branch
+
+
+def without_text(numbers: dict) -> str:
+    """"ივერთუბნის გარეშე" (one new branch) or "ახალი ფილიალების გარეშე"."""
+    new = numbers["new_branches"]
+    return f"{BRANCHES_OF.get(new[0], new[0])} გარეშე" if len(new) == 1 else "ახალი ფილიალების გარეშე"
+
+
+def stat(name: str, key: str, fmt, part: dict, numbers: dict) -> dict:
+    all_, old = part["total"][key], part["total_without_new"][key]
+    return {"label": name, "value": fmt(all_["today"]), "change": change(all_["change"]),
+            "caption": f"(ჩვეულებრივ: {fmt(all_['normal'])})" if all_["normal"] is not None else "",
+            "second": {"label": without_text(numbers) + ":", "value": fmt(old["today"]), "change": change(old["change"])}
+            if numbers["new_branches"] else None}
+
+
+def table_rows(part: dict, numbers: dict, cells) -> list:
+    rows = [{"cells": [label(b, numbers)] + cells(part["branches"][b])}
+            for b in branch_order(numbers) if b in part["branches"]]
+    rows.append({"total": True, "first_total": True, "cells": ["სულ, ყველა ფილიალი"] + cells(part["total"])})
+    if numbers["new_branches"]:
+        rows.append({"total": True, "cells": [f"სულ, {without_text(numbers)}"] + cells(part["total_without_new"])})
+    return rows
+
+
+def store_cells(x: dict) -> list:
+    return [money(x["revenue"]["today"]), change(x["revenue"]["change"]), count(x["receipts"]["today"]),
+            change(x["receipts"]["change"]), average(x["avg_receipt"]["today"])]
+
+
+def wolt_cells(x: dict) -> list:
+    return [money(x["revenue"]["today"]), change(x["revenue"]["change"]), count(x["orders"]["today"]),
+            change(x["orders"]["change"]), f"{x['good']} / {x['bad']}"]
+
+
+def new_branch_note(numbers: dict) -> str:
+    parts = []
+    for b in numbers["new_branches"]:
+        info = numbers["branches"][b]
+        opened = datetime.date.fromisoformat(info["first_store"])
+        text = f"{b} {opened.day} {MONTHS_ON[opened.month - 1]} გაიხსნა"
+        if info.get("first_wolt"):
+            w = datetime.date.fromisoformat(info["first_wolt"])
+            text += f", Wolt-ზე {w.day} {MONTHS_FROM[w.month - 1]}აა"
+        parts.append(text)
+    if not parts:
+        return OLD_DOLABAURI_NOTE
+    together = "მასთან ერთად და მის გარეშე" if len(parts) == 1 else "მათთან ერთად და მათ გარეშე"
+    return f"{'; '.join(parts)} (2 თვეზე ნაკლები): ჯამები ნაჩვენებია {together}. {OLD_DOLABAURI_NOTE}"
+
+
+def bad_review(r: dict) -> dict:
+    comment = r["comment"].strip().replace("\n", " ")
+    return {"where": f"{r['branch']} · {r['time']} · {r['rating']}",
+            "after": f" — „{comment}“" if comment else " — კომენტარის გარეშე",
+            "tags": [TAGS.get(t, t) for t in r.get("tags") or []]}
+
+
+# --- pages 2 and 3 ---
+
+def product_sections(numbers: dict) -> list:
+    branches = branch_order(numbers)
+    out = []
+    for page, title, belongs in SECTIONS:
+        items = sorted((p for p in numbers["products"] if belongs(p)), key=lambda p: (-p["total"]["today"], p["name"]))
+        rows, rest = [], []
+        for p in items:
+            if (p["total"]["normal"] or 0) > TABLE_MIN:
+                cells = []
+                for b in branches + ["total"]:
+                    x = p["total"] if b == "total" else p["branches"].get(b)
+                    cells.append(None if x is None else {"num": count(x["today"]), "change": change(x["change"])})
+                rows.append({"name": p["name"], "cells": cells})
+            else:
+                rest.append((p["name"], count(p["total"]["today"])))
+        if rows or rest:
+            out.append({"page": page, "title": title, "rows": rows, "rest": rest,
+                        "note": BOUGHT_NOTE if title == "ნაყიდი სასმელები" else None})
+    return out
+
+
+# --- the whole report ---
+
+def context(numbers: dict, dark: bool = DARK) -> dict:
+    day = datetime.date.fromisoformat(numbers["day"])
+    normal_days = [datetime.date.fromisoformat(d) for d in numbers["normal_days"]]
+    weekdays_of = WEEKDAYS_OF[day.weekday()]
+    c = COLORS[dark]
+    logo = (HERE / "assets" / "logo.svg").read_text(encoding="utf-8").replace("currentColor", c["text"])
+    store, wolt = numbers["store"], numbers["wolt"]
+    branches = branch_order(numbers)
+    sections = product_sections(numbers)
+    flags = numbers.get("flags", [])[:MAX_LINES]
+    return {
+        "c": c, "ridge": RIDGE, "logo": logo, "icons": ICONS, "star": STAR.format(c=c["text"]),
+        "date": date_text(day),
+        "title": capitals(f"{date_text(day)}, {WEEKDAYS[day.weekday()]}"),
+        "compare_note": (f"% — შედარება წინა {len(normal_days)} {weekdays_of} საშუალოსთან ({days_text(normal_days)}). "
+                         "დახურული დღეები არ ითვლება. „—“ = შესადარებელი მონაცემი არ არის."),
+        "lines": [flag_line(f, numbers) for f in flags],
+        "stats": [stat("შემოსავალი", "revenue", money, store, numbers),
+                  stat("ჩეკები", "receipts", count, store, numbers),
+                  stat("საშუალო ჩეკი", "avg_receipt", average, store, numbers)],
+        "store_rows": table_rows(store, numbers, store_cells),
+        "branch_note": new_branch_note(numbers),
+        "wolt_rows": table_rows(wolt, numbers, wolt_cells) if wolt["branches"] else [],
+        "bad_reviews": [bad_review(r) for r in wolt.get("bad_ratings", [])],
+        "products_note": (f"ცალი. ცვლილება — წინა {len(normal_days)} {weekdays_of} საშუალოსთან. ცხრილშია პროდუქტი, "
+                          f"რომელიც ჩვეულებრივ დღეში {TABLE_MIN}-ზე მეტს იყიდება; დანარჩენი — ცხრილის ქვემოთ, ერთ ხაზზე."),
+        "product_heads": branches + ["ყველა"],
+        "page2": [s for s in sections if s["page"] == 2],
+        "page3": [s for s in sections if s["page"] == 3],
+    }
+
+
+def html(numbers: dict, dark: bool = DARK) -> str:
+    env = Environment(loader=FileSystemLoader(HERE / "assets"), autoescape=select_autoescape(["html"]))
+    env.filters["caps"] = capitals
+    return env.get_template("daily.html").render(**context(numbers, dark))
+
+
+def render(numbers: dict, out: Path, dark: bool = DARK) -> Path:
+    """Writes the PDF to out and returns it."""
+    if sys.platform == "darwin":  # Homebrew's Pango is not on the Mac's default library path
+        os.environ.setdefault("DYLD_FALLBACK_LIBRARY_PATH", "/opt/homebrew/lib")
+    from weasyprint import HTML  # loaded here: it needs the library path above
+    out.parent.mkdir(parents=True, exist_ok=True)
+    HTML(string=html(numbers, dark), base_url=str(HERE)).write_pdf(out)
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser(description="The daily report PDF from a saved day file.")
+    parser.add_argument("--day", type=datetime.date.fromisoformat,
+                        default=datetime.date.today() - datetime.timedelta(days=1), help="default: yesterday")
+    parser.add_argument("--reports", type=Path, default=Path("reports/daily"), help="where the day JSON files are")
+    parser.add_argument("--light", action="store_true", help="white pages instead of black")
+    args = parser.parse_args()
+    numbers = json.loads((args.reports / f"{args.day}.json").read_text(encoding="utf-8"))
+    print(render(numbers, args.reports / f"{args.day}.pdf", dark=DARK and not args.light))
+
+
+if __name__ == "__main__":
+    main()

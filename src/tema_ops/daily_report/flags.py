@@ -19,7 +19,8 @@ Rules (set with the owner on real data, 8 Sep – 1 Dec 2026: median 1 line a da
 
 Usage:
   uv run python src/tema_ops/daily_report/flags.py --day 2026-11-30
-    (reads or writes reports/daily/2026-11-30.json, adds the flags to it, prints the message lines)
+    (writes reports/daily/2026-11-30.json with the numbers and the flags, prints the message lines;
+     the 7 days before get a file first if they have none, for "only news")
 """
 import argparse
 import datetime
@@ -157,22 +158,39 @@ def recent_keys(folder: Path, day: datetime.date) -> set:
     return keys
 
 
+def save(folder: Path, numbers: dict):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{numbers['day']}.json").write_text(json.dumps(numbers, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def flagged_day(day: datetime.date, folder: Path, conn, history: bool = True) -> dict:
+    """The day's numbers (always worked out fresh) with its flags, saved as <folder>/<day>.json.
+    "Only news" needs to know what the 7 days before showed: a day of those without a file is worked out
+    first, oldest first. (Every morning's run leaves its file, so this only matters for a day picked by hand.)"""
+    if history:
+        for back in range(RECENT_DAYS, 0, -1):
+            before = day - datetime.timedelta(days=back)
+            if not (folder / f"{before}.json").exists():
+                flagged_day(before, folder, conn, history=False)
+    numbers = compute(fetch(conn, day), day)
+    numbers["flags"] = find(numbers, recent_keys(folder, day))
+    save(folder, numbers)
+    return numbers
+
+
+def connect():
+    load_dotenv(find_dotenv(usecwd=True))
+    return psycopg.connect(os.environ["AI_DATABASE_URL"])  # the read-only user
+
+
 def main():
     parser = argparse.ArgumentParser(description="The daily report's flags for one day.")
     parser.add_argument("--day", type=datetime.date.fromisoformat,
                         default=datetime.date.today() - datetime.timedelta(days=1), help="default: yesterday")
     parser.add_argument("--reports", type=Path, default=Path("reports/daily"), help="where the day JSON files are")
     args = parser.parse_args()
-    path = args.reports / f"{args.day}.json"
-    if path.exists():
-        numbers = json.loads(path.read_text(encoding="utf-8"))
-    else:
-        load_dotenv(find_dotenv(usecwd=True))
-        with psycopg.connect(os.environ["AI_DATABASE_URL"]) as conn:  # the read-only user
-            numbers = compute(fetch(conn, args.day), args.day)
-    numbers["flags"] = find(numbers, recent_keys(args.reports, args.day))
-    args.reports.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(numbers, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    with connect() as conn:
+        numbers = flagged_day(args.day, args.reports, conn)
     shown = numbers["flags"][:MAX_LINES]
     print(f"{args.day}: {len(numbers['flags'])} flags, the message shows {len(shown)}")
     for i, flag in enumerate(shown, 1):
