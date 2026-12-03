@@ -25,7 +25,7 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from tema_ops.daily_report.flags import MAX_LINES, OWN_NAMES
-from tema_ops.daily_report.text import MONTHS, WEEKDAYS
+from tema_ops.daily_report.text import MONTHS, WEEKDAYS, date_range
 
 DARK = True  # True: black pages (the default); False: white pages
 
@@ -58,7 +58,8 @@ MONTHS_ON = ["იანვარს", "თებერვალს", "მარ�
 MONTHS_FROM = ["იანვრიდან", "თებერვლიდან", "მარტიდან", "აპრილიდან", "მაისიდან", "ივნისიდან", "ივლისიდან",
                "აგვისტოდან", "სექტემბრიდან", "ოქტომბრიდან", "ნოემბრიდან", "დეკემბრიდან"]  # "11 ნოემბრიდან"
 BRANCHES_OF = {"სანაპირო": "სანაპიროს", "ლისი": "ლისის", "დოლაბაური": "დოლაბაურის", "ივერთუბანი": "ივერთუბნის"}
-TAGS = {"FLAVOUR": "გემო", "TEXTURE": "კონსისტენცია", "PORTION_SIZE": "პორციის ზომა"}  # Wolt's review tags
+TAGS = {"FLAVOUR": "გემო", "TEXTURE": "კონსისტენცია", "PORTION_SIZE": "პორციის ზომა", "APPEARANCE": "გარეგნობა",
+        "PACKAGING": "შეფუთვა"}  # Wolt's review tags
 
 ICONS = {  # Figma icon/arrow-up, icon/arrow-down, icon/minus (24 × 24, drawn at 7 pt)
     "Up": '<path d="M12 20V5M18 11L12 5L6 11"/>',
@@ -230,7 +231,12 @@ def new_branch_note(numbers: dict) -> str:
     if not parts:
         return OLD_DOLABAURI_NOTE
     together = "მასთან ერთად და მის გარეშე" if len(parts) == 1 else "მათთან ერთად და მათ გარეშე"
-    return f"{'; '.join(parts)} (2 თვეზე ნაკლები): ჯამები ნაჩვენებია {together}. {OLD_DOLABAURI_NOTE}"
+    note = f"{'; '.join(parts)} (2 თვეზე ნაკლები): ჯამები ნაჩვენებია {together}."
+    fresh = [b for b in numbers["new_branches"]
+             if numbers["store"]["branches"].get(b, {}).get("revenue", {}).get("normal", 0) is None]
+    if fresh:
+        note += f" „სულ, ყველა ფილიალი“ = თემას მთლიანი ზრდა: {', '.join(fresh)} შესადარებელ პერიოდში 0-ად ითვლება."
+    return f"{note} {OLD_DOLABAURI_NOTE}"
 
 
 def bad_review(r: dict) -> dict:
@@ -244,12 +250,14 @@ def bad_review(r: dict) -> dict:
 
 def product_sections(numbers: dict) -> list:
     branches = branch_order(numbers)
+    days = (numbers.get("period") or {}).get("days", 1)
     out = []
     for page, title, belongs in SECTIONS:
         items = sorted((p for p in numbers["products"] if belongs(p)), key=lambda p: (-p["total"]["today"], p["name"]))
         rows, rest = [], []
         for p in items:
-            if (p["total"]["normal"] or 0) > TABLE_MIN:
+            usual = sum(s["normal"] or 0 for s in p["branches"].values())  # the branches that have a normal
+            if usual > TABLE_MIN * days:
                 cells = []
                 for b in branches + ["total"]:
                     x = p["total"] if b == "total" else p["branches"].get(b)
@@ -265,10 +273,33 @@ def product_sections(numbers: dict) -> list:
 
 # --- the whole report ---
 
+def period_texts(numbers: dict) -> dict:
+    """The words that depend on the period: a day (the daily report), a week or a month."""
+    p = numbers.get("period")
+    if not p:
+        day = datetime.date.fromisoformat(numbers["day"])
+        normal_days = [datetime.date.fromisoformat(d) for d in numbers["normal_days"]]
+        of = WEEKDAYS_OF[day.weekday()]
+        return {"name": "დღის რეპორტი", "date": date_text(day),
+                "headline": capitals(f"{date_text(day)}, {WEEKDAYS[day.weekday()]}"),
+                "compare": f"წინა {len(normal_days)} {of} საშუალოსთან ({days_text(normal_days)})",
+                "products": f"წინა {len(normal_days)} {of} საშუალოსთან"}
+    first, last = datetime.date.fromisoformat(p["start"]), datetime.date.fromisoformat(p["end"])
+    before = [[datetime.date.fromisoformat(d) for d in pair] for pair in p["normal_periods"]]
+    if p["kind"] == "week":
+        when = date_range(first, last)
+        return {"name": "კვირის რეპორტი", "date": when, "headline": capitals(when),
+                "compare": f"წინა {len(before)} კვირის საშუალოსთან ({date_range(before[0][0], before[-1][1])})",
+                "products": f"წინა {len(before)} კვირის საშუალოსთან"}
+    when = f"{MONTHS[first.month - 1]} {first.year}"
+    months = f"{MONTHS[before[0][0].month - 1]} – {MONTHS[before[-1][0].month - 1]} {before[-1][0].year}"
+    return {"name": "თვის რეპორტი", "date": when, "headline": capitals(when),
+            "compare": f"წინა {len(before)} თვის დღიურ საშუალოსთან ({months}); „ჩვეულებრივ“ = ამ სიგრძის ჩვეულებრივი თვე",
+            "products": f"წინა {len(before)} თვის დღიურ საშუალოსთან"}
+
+
 def context(numbers: dict, dark: bool = DARK) -> dict:
-    day = datetime.date.fromisoformat(numbers["day"])
-    normal_days = [datetime.date.fromisoformat(d) for d in numbers["normal_days"]]
-    weekdays_of = WEEKDAYS_OF[day.weekday()]
+    t = period_texts(numbers)
     c = COLORS[dark]
     logo = (HERE / "assets" / "logo.svg").read_text(encoding="utf-8").replace("currentColor", c["text"])
     store, wolt = numbers["store"], numbers["wolt"]
@@ -277,9 +308,8 @@ def context(numbers: dict, dark: bool = DARK) -> dict:
     flags = numbers.get("flags", [])[:MAX_LINES]
     return {
         "c": c, "ridge": RIDGE, "logo": logo, "icons": ICONS, "star": STAR.format(c=c["text"]),
-        "date": date_text(day),
-        "title": capitals(f"{date_text(day)}, {WEEKDAYS[day.weekday()]}"),
-        "compare_note": (f"% — შედარება წინა {len(normal_days)} {weekdays_of} საშუალოსთან ({days_text(normal_days)}). "
+        "report_name": t["name"], "date": t["date"], "title": t["headline"],
+        "compare_note": (f"% — შედარება {t['compare']}. "
                          "დახურული დღეები არ ითვლება. „—“ = შესადარებელი მონაცემი არ არის."),
         "lines": [flag_line(f, numbers) for f in flags],
         "stats": [stat("შემოსავალი", "revenue", money, store, numbers),
@@ -289,7 +319,7 @@ def context(numbers: dict, dark: bool = DARK) -> dict:
         "branch_note": new_branch_note(numbers),
         "wolt_rows": table_rows(wolt, numbers, wolt_cells) if wolt["branches"] else [],
         "bad_reviews": [bad_review(r) for r in wolt.get("bad_ratings", [])],
-        "products_note": (f"ცალი. ცვლილება — წინა {len(normal_days)} {weekdays_of} საშუალოსთან. ცხრილშია პროდუქტი, "
+        "products_note": (f"ცალი. ცვლილება — {t['products']}. ცხრილშია პროდუქტი, "
                           f"რომელიც ჩვეულებრივ დღეში {TABLE_MIN}-ზე მეტს იყიდება; დანარჩენი — ცხრილის ქვემოთ, ერთ ხაზზე."),
         "product_heads": branches + ["ყველა"],
         "page2": [s for s in sections if s["page"] == 2],

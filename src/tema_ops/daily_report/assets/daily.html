@@ -14,7 +14,7 @@
   {% if s.note %}<p class="small">{{ s.note }}</p>{% endif %}
   {% if s.rows %}
   <table class="t">
-    <colgroup><col style="width:139pt">{% for h in product_heads %}<col style="width:72pt">{% endfor %}</colgroup>
+    <colgroup><col style="width:114pt">{% for h in product_heads %}<col style="width:77pt">{% endfor %}</colgroup>
     <tr class="head"><th>პროდუქტი</th>{% for h in product_heads %}<th>{{ h }}</th>{% endfor %}</tr>
     {% for r in s.rows %}
     <tr><td class="name">{{ r.name }}</td>
@@ -30,7 +30,7 @@
 <html lang="ka">
 <head>
 <meta charset="utf-8">
-<title>დღის რეპორტი · {{ date }}</title>
+<title>{{ report_name }} · {{ date }}</title>
 <style>
 @font-face { font-family: Archivo; src: url(fonts/Archivo-Regular.ttf); font-weight: 400; }
 @font-face { font-family: Archivo; src: url(fonts/Archivo-SemiBold.ttf); font-weight: 600; }
@@ -50,7 +50,7 @@
   font-size: 8pt; line-height: 11pt; color: {{ c.secondary }};
   @top-left { content: element(logo); vertical-align: top; padding-top: 28pt; }
   @top-right { content: "{{ date }}"; vertical-align: top; padding-top: 45pt; text-align: right; }
-  @bottom-left { content: "დღის რეპორტი · {{ date }}"; vertical-align: top; padding-top: 23pt; }
+  @bottom-left { content: "{{ report_name }} · {{ date }}"; vertical-align: top; padding-top: 23pt; }
   @bottom-right { content: counter(page) " / " counter(pages); vertical-align: top; padding-top: 23pt; text-align: right; }
 }
 html { background: {{ c.page }}; }
@@ -99,7 +99,7 @@ table.t tr.total { border-bottom: none; }
 table.t tr.total td { font-weight: 600; }
 table.t tr.first-total { border-top: 1pt solid {{ c.text }}; }
 .chg { font-weight: 600; white-space: nowrap; }
-.n + .chg { margin-left: 4pt; }
+.n + .chg, .n + .dash { margin-left: 4pt; }
 .ic { width: 7pt; height: 7pt; margin-right: 2pt; vertical-align: 0; }
 .dash { color: {{ c.secondary }}; font-weight: 400; }
 .store-note { margin-top: 8pt; }
@@ -121,7 +121,7 @@ table.t tr.first-total { border-top: 1pt solid {{ c.text }}; }
 
 <!-- page 1 -->
 <section>
-  <p class="kicker">დღის რეპორტი</p>
+  <p class="kicker">{{ report_name }}</p>
   <h1 class="display">{{ title }}</h1>
   <p class="small">{{ compare_note }}</p>
 </section>

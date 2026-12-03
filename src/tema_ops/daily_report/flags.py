@@ -49,8 +49,15 @@ def is_own(product: dict) -> bool:
     return product["group"] in OWN_GROUPS or product["name"] in OWN_NAMES
 
 
-def find(numbers: dict, recent: set = frozenset()) -> list:
-    """Every flag of the day, most important first. recent = keys of flags shown in the 7 days before."""
+DAILY = {"store": STORE, "wolt": WOLT, "wolt_min_orders": WOLT_MIN_ORDERS, "product": PRODUCT,
+         "product_min_units": PRODUCT_MIN_UNITS, "sold_zero_min": SOLD_ZERO_MIN}
+
+
+def find(numbers: dict, recent: set = frozenset(), rules: dict = DAILY) -> list:
+    """Every flag of the day, most important first. recent = keys of flags shown in the 7 days before.
+    rules = the cut-offs (DAILY here; periods.py has the weekly and monthly ones)."""
+    STORE, WOLT, WOLT_MIN_ORDERS = rules["store"], rules["wolt"], rules["wolt_min_orders"]
+    PRODUCT, PRODUCT_MIN_UNITS, SOLD_ZERO_MIN = rules["product"], rules["product_min_units"], rules["sold_zero_min"]
     flags, new = [], set(numbers["new_branches"])
     store = numbers["store"]["branches"]
     missing = {m["branch"] for m in numbers["missing"] if m["source"] == "store"}

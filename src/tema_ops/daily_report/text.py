@@ -16,6 +16,7 @@ import datetime
 import json
 import re
 import time
+from collections import Counter
 from pathlib import Path
 
 from tema_ops.daily_report.flags import MAX_LINES, at, connect, describe, flagged_day, percent, save
@@ -30,7 +31,8 @@ CLOSING = "თუ დამატებითი კითხვები ან
 ATTACHED = "📎 დეტალური რეპორტი მიმაგრებულია PDF ფაილად."  # every message goes out with the day's PDF
 
 PROMPT = """You write the change lines of a short daily WhatsApp report for the CEO of Tema, a fast-food and
-coffee chain in Tbilisi. Code has already found what changed yesterday; you only put each fact into words.
+coffee chain in Tbilisi. Code has already found what changed in the report's period (a day, a week or a month); you only put each
+fact into words.
 
 Rules:
 - One line per fact, in Georgian, in the same order. Return only JSON: {"lines": ["...", "..."]} with exactly
@@ -41,14 +43,40 @@ Rules:
 - At most 110 characters, no line breaks, no emoji, no "!", no judging words (კარგი, ცუდი, საგანგაშო…).
 - Never guess a reason. Only for kind "closed": say plainly that the branch was not working in those hours.
 - "store" = sales in the branch (not Wolt); "wolt" = Wolt delivery orders; "zero" = the product sold nothing
-  there although it usually sells the given number a day; "product" = the product sold more or less than the
-  day as a whole would explain.
+  there although it usually sells the given number in such a period; "product" = the product sold more or less than the
+  period as a whole would explain.
 - The rest of the message (the date, ratings, the closing lines) is added by code: don't write it.
 - "plain" is how code says it: say the same fact, just more naturally."""
 
 
 def heading(day: datetime.date) -> str:
     return f"თემა · {day.day} {MONTHS[day.month - 1]} {day.year}, {WEEKDAYS[day.weekday()]}"
+
+
+def date_range(first: datetime.date, last: datetime.date) -> str:
+    """23–29 ნოემბერი 2026; 30 ნოემბერი – 6 დეკემბერი 2026; 29 დეკემბერი 2025 – 4 იანვარი 2026"""
+    if (first.year, first.month) == (last.year, last.month):
+        return f"{first.day}–{last.day} {MONTHS[last.month - 1]} {last.year}"
+    year = f" {first.year}" if first.year != last.year else ""
+    return f"{first.day} {MONTHS[first.month - 1]}{year} – {last.day} {MONTHS[last.month - 1]} {last.year}"
+
+
+def title(numbers: dict) -> str:
+    """What the report is about, after "თემა · ": the day, or "კვირის რეპორტი · 23–29 ნოემბერი 2026"."""
+    p = numbers.get("period")
+    if not p:
+        return heading(datetime.date.fromisoformat(numbers["day"])).removeprefix("თემა · ")
+    first, last = datetime.date.fromisoformat(p["start"]), datetime.date.fromisoformat(p["end"])
+    if p["kind"] == "week":
+        return f"კვირის რეპორტი · {date_range(first, last)}"
+    return f"თვის რეპორტი · {MONTHS[first.month - 1]} {first.year}"
+
+
+def compared(numbers: dict) -> str:
+    kind = (numbers.get("period") or {}).get("kind")
+    return {"week": "% — წინა 4 კვირის საშუალოსთან შედარებით",
+            "month": "% — წინა 4 თვის დღიურ საშუალოსთან შედარებით"}.get(
+        kind, "% — წინა 4 კვირის იმავე დღის საშუალოსთან შედარებით")
 
 
 def rating(r: dict) -> str:
@@ -58,11 +86,15 @@ def rating(r: dict) -> str:
     return f"{r['branch']}, {r['rating']}★, " + (f"„{comment}“" if comment else "კომენტარის გარეშე")
 
 
-def stars(wolt: dict, quiet: bool) -> list:
-    """The Wolt ratings lines."""
+def stars(wolt: dict, quiet: bool, counted: bool = False) -> list:
+    """The Wolt ratings lines. counted = a week or a month: the bad ratings per branch, not each one."""
     if not wolt["branches"]:
         return ["⭐ Wolt: ამ დღის მონაცემები არ გვაქვს"]
     good, bad = wolt["total"]["good"], wolt["bad_ratings"]
+    if bad and counted:
+        per = Counter(r["branch"] for r in bad).most_common()
+        return [f"⭐ Wolt: {len(bad)} ცუდი შეფასება (" + ", ".join(f"{b} {n}" for b, n in per) + "), სრული სია PDF-ში",
+                f"ასევე იყო {good} დადებითი შეფასება"]
     if bad:
         return [f"⭐ Wolt: {len(bad)} ცუდი შეფასება — " + "; ".join(rating(r) for r in bad),
                 f"ასევე იყო {good} დადებითი შეფასება"]
@@ -73,14 +105,14 @@ def stars(wolt: dict, quiet: bool) -> list:
 
 def message(numbers: dict, lines: list) -> str:
     """The whole message: lines = the change lines, at most 5, most important first."""
-    day = datetime.date.fromisoformat(numbers["day"])
+    top, counted = f"თემა · {title(numbers)}", bool(numbers.get("period"))
     if not lines:
-        return "\n".join([heading(day), "", "✅ ყველა ფილიალი სტაბილურია.", *stars(numbers["wolt"], quiet=True),
+        return "\n".join([top, "", "✅ ყველა ფილიალი სტაბილურია.", *stars(numbers["wolt"], True, counted),
                           "", ATTACHED, "", CLOSING])
-    return "\n".join([heading(day), "", f"⚠️ {len(lines)} ცვლილება:",
+    return "\n".join([top, "", f"⚠️ {len(lines)} ცვლილება:",
                       *[f"{i}. {line}" for i, line in enumerate(lines, 1)], "",
-                      *stars(numbers["wolt"], quiet=False), "",
-                      "დანარჩენი სტაბილურია ✅", "% — წინა 4 კვირის იმავე დღის საშუალოსთან შედარებით", "",
+                      *stars(numbers["wolt"], False, counted), "",
+                      "დანარჩენი სტაბილურია ✅", compared(numbers), "",
                       ATTACHED, "", CLOSING])
 
 
@@ -100,7 +132,7 @@ def facts(flags: list) -> list:
             if f.get(name) is not None:
                 fact[name] = percent(f[name])
         if f["kind"] == "zero":
-            fact["usual_per_day"] = str(round(f["normal"]))
+            fact["usual"] = str(round(f["normal"]))
         out.append(fact)
     return out
 

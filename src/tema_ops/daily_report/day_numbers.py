@@ -91,9 +91,11 @@ def empty_hours(branch: str, today: dict, normal: dict) -> list:
     return gaps
 
 
-def compute(raw: dict, day: datetime.date) -> dict:
-    """The report's numbers from the database rows that fetch() read. No database here, so it can be tested."""
-    days = normal_days(day)
+def compute(raw: dict, day: datetime.date, normal: list | None = None) -> dict:
+    """The report's numbers from the database rows that fetch() read. No database here, so it can be tested.
+    normal = the keys to compare with (default: the same weekday in the 4 weeks before). periods.py uses this
+    with a week's or a month's first day as the key."""
+    days = normal if normal is not None else normal_days(day)
     out = {"day": str(day), "normal_days": [str(d) for d in days], "branches": {}, "new_branches": [],
            "store": {"branches": {}}, "wolt": {"branches": {}, "bad_ratings": []},
            "products": [], "gaps": [], "missing": []}
@@ -137,6 +139,12 @@ def compute(raw: dict, day: datetime.date) -> dict:
             if orders["today"] == 0 and wdays:
                 out["missing"].append({"branch": name, "source": "wolt"})
 
+    def brand(name: str, stat: dict) -> dict:
+        """In the all-branches total, a new branch with nothing to compare counts as 0 before: the total then
+        shows how much Tema as a whole grew (the owner's choice, 3 Dec 2026). total_without_new stays
+        like with like."""
+        return {**stat, "normal": 0.0} if name in new and stat["normal"] is None else stat
+
     def both_totals(section: dict, keys: list, extra=None):
         for suffix, names in (("total", list(section["branches"])),
                               ("total_without_new", [n for n in section["branches"] if n not in new])):
@@ -144,7 +152,8 @@ def compute(raw: dict, day: datetime.date) -> dict:
                 section[suffix] = None
                 continue
             rows = [section["branches"][n] for n in names]
-            section[suffix] = {k: total([r[k] for r in rows]) for k in keys}
+            section[suffix] = {k: total([brand(n, section["branches"][n][k]) if suffix == "total"
+                                         else section["branches"][n][k] for n in names]) for k in keys}
             if extra:
                 extra(section[suffix], rows)
 
@@ -175,7 +184,7 @@ def compute(raw: dict, day: datetime.date) -> dict:
         out["products"].append({
             "name": product, "group": max(groups, key=groups.get), "price": paid / units if units else None,
             "branches": branches,
-            "total": total(list(branches.values())),
+            "total": total([brand(n, s) for n, s in branches.items()]),
             "total_without_new": total([s for n, s in branches.items() if n not in new]) if new else None})
     out["products"].sort(key=lambda p: (-p["total"]["today"], p["name"]))
     return out

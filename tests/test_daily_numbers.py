@@ -63,12 +63,15 @@ def test_no_second_total_when_no_branch_is_new():
     assert out["new_branches"] == [] and out["store"]["total_without_new"] is None
 
 
-def test_a_total_has_no_change_when_a_branch_has_no_normal_yet():
-    # NEW opened yesterday: nothing to compare it with, so the all-branches total can't be compared either
+def test_a_brand_new_branch_counts_as_0_before_in_the_all_branches_total():
+    # NEW opened yesterday: nothing to compare it with. The all-branches total shows Tema's whole growth
+    # (NEW counts as 0 before); the total without new stays like with like.
     out = compute(raw(first_store={OLD: D(2024, 1, 1), NEW: D(2026, 11, 29)}), DAY)
-    assert out["store"]["branches"]["ახალი"]["revenue"]["change"] is None
-    assert out["store"]["total"]["revenue"]["change"] is None
-    assert out["store"]["total_without_new"]["revenue"]["change"] is not None
+    new, old = out["store"]["branches"]["ახალი"]["revenue"], out["store"]["branches"]["ძველი"]["revenue"]
+    assert new["change"] is None
+    total = out["store"]["total"]["revenue"]
+    assert total["normal"] == old["normal"] and total["today"] == old["today"] + new["today"]
+    assert out["store"]["total_without_new"]["revenue"]["change"] == old["change"]
 
 
 def test_a_product_counts_0_on_an_open_day_it_did_not_sell():

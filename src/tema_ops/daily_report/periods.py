@@ -1,0 +1,161 @@
+"""The weekly and monthly reports' numbers: a week or a month next to the average of the 4 before it.
+The same report as the daily one (day_numbers.py does the comparing), only the period is longer.
+
+Rules (agreed 3 Dec 2026, to test; may change):
+- A week runs Monday to Sunday; it is compared with the 4 weeks before.
+- A month is compared with the 4 months before, per day: each earlier month is scaled to this month's
+  number of days, so a 28-day February isn't −10% only for being short. The "normal" shown is then
+  "a usual month of this length".
+- A branch's first period (it opened during it) and a period without any receipts are not normal periods.
+- Flags: weekly 5%, monthly 3% for sales, Wolt and products; the daily minimum units / orders times the
+  number of days. No "only news" rule and no empty hours (those are for days).
+
+Usage (prints the numbers' JSON; run.py --period week|month makes the whole report):
+  uv run python src/tema_ops/daily_report/periods.py --period week --start 2026-11-23
+"""
+import argparse
+import datetime
+import json
+from collections import defaultdict
+
+from tema_ops.daily_report.day_numbers import compute
+from tema_ops.daily_report.flags import PRODUCT_MIN_UNITS, SOLD_ZERO_MIN, WOLT_MIN_ORDERS, connect, find
+
+PERIODS = 4  # compared with this many periods before
+CUTOFF = {"week": 5, "month": 3}  # % for sales, Wolt orders and products
+
+
+def month_start(day: datetime.date, back: int = 0) -> datetime.date:
+    month = day.month - back
+    return datetime.date(day.year + (month - 1) // 12, (month - 1) % 12 + 1, 1)
+
+
+def bounds(kind: str, start: datetime.date) -> list:
+    """The 4 earlier periods and this one, oldest first, as (first day, day after the last)."""
+    if kind == "week":
+        return [(start - datetime.timedelta(weeks=k), start - datetime.timedelta(weeks=k - 1)) for k in range(PERIODS, -1, -1)]
+    return [(month_start(start, k), month_start(start, k - 1)) for k in range(PERIODS, -1, -1)]
+
+
+def last_complete(kind: str, today: datetime.date) -> datetime.date:
+    """The first day of the last week (Mon–Sun) or month that has ended."""
+    if kind == "week":
+        return today - datetime.timedelta(days=today.weekday() + 7)
+    return month_start(today, 1)
+
+
+def rules(kind: str, days: int) -> dict:
+    cut = CUTOFF[kind]
+    return {"store": cut, "wolt": cut, "wolt_min_orders": WOLT_MIN_ORDERS * days, "product": cut,
+            "product_min_units": PRODUCT_MIN_UNITS * days, "sold_zero_min": SOLD_ZERO_MIN * days}
+
+
+def fetch(conn, first: datetime.date, end: datetime.date, current: datetime.date) -> dict:
+    """The rows per branch and day from first to end (bad ratings only from current on)."""
+    params = {"start": first, "end": end, "current": current}
+
+    def rows(sql):
+        return conn.execute(sql, params).fetchall()
+
+    sales = "s.paid_at >= %(start)s AND s.paid_at < %(end)s"
+    raw = {"branches": dict(rows("SELECT id, name FROM branches ORDER BY id")),
+           "first_store": dict(rows("SELECT branch_id, min(paid_at)::date FROM incopos.sales "
+                                    "WHERE paid_at < %(end)s GROUP BY 1")),
+           "first_wolt": dict(rows("SELECT v.branch_id, min(o.received_at)::date FROM wolt.orders o "
+                                   "JOIN wolt.venues v ON v.id = o.venue_id WHERE o.received_at < %(end)s GROUP BY 1")),
+           "receipts": {(b, d): n for b, d, n in rows(
+               f"SELECT s.branch_id, s.paid_at::date, count(*) FROM incopos.sales s WHERE {sales} GROUP BY 1, 2")},
+           "revenue": {(b, d): float(v) for b, d, v in rows(
+               "SELECT s.branch_id, s.paid_at::date, sum(l.quantity * l.price) FROM incopos.sale_lines l "
+               f"JOIN incopos.sales s ON s.branch_id = l.branch_id AND s.id = l.sale_id WHERE {sales} GROUP BY 1, 2")},
+           "lines": rows(
+               "SELECT s.branch_id, s.paid_at::date, coalesce(p.name, i.name), coalesce(g.name, '—'), sum(l.quantity), "
+               "sum(l.quantity * l.price) "
+               "FROM incopos.sale_lines l JOIN incopos.sales s ON s.branch_id = l.branch_id AND s.id = l.sale_id "
+               "JOIN incopos.items i ON i.branch_id = l.branch_id AND i.id = l.item_id "
+               "LEFT JOIN products p ON p.id = i.product_id "
+               "LEFT JOIN incopos.item_groups g ON g.branch_id = i.branch_id AND g.id = i.group_id "
+               f"WHERE {sales} GROUP BY 1, 2, 3, 4"),
+           "wolt": {(b, d): (n, float(g), good, bad) for b, d, n, g, good, bad in rows(
+               "SELECT v.branch_id, o.received_at::date, count(*), sum(o.total_gross), "
+               "count(*) FILTER (WHERE o.rating >= 4), count(*) FILTER (WHERE o.rating <= 3) "
+               "FROM wolt.orders o JOIN wolt.venues v ON v.id = o.venue_id WHERE o.status = 'DELIVERED' "
+               "AND o.received_at >= %(start)s AND o.received_at < %(end)s GROUP BY 1, 2")},
+           "bad_ratings": rows(
+               "SELECT v.branch_id, to_char(o.received_at, 'DD.MM HH24:MI'), o.rating, coalesce(o.review_comment, ''), "
+               "coalesce(o.raw->'review_attributions', '[]'::jsonb) "
+               "FROM wolt.orders o JOIN wolt.venues v ON v.id = o.venue_id WHERE o.status = 'DELIVERED' "
+               "AND o.received_at >= %(current)s AND o.received_at < %(end)s AND o.rating <= 3 ORDER BY o.received_at")}
+    return raw
+
+
+def per_period(days_raw: dict, periods: list) -> dict:
+    """The daily rows added up into periods (keyed by the period's first day), in the form compute() reads.
+    Each earlier period is scaled to the current period's number of days (only changes months)."""
+    length = {s: (e - s).days for s, e in periods}
+    current = periods[-1][0]
+
+    def key(d):
+        return next((s for s, e in periods if s <= d < e), None)
+
+    def scale(s):
+        return length[current] / length[s]
+
+    raw = {"branches": days_raw["branches"], "hours": {}, "bad_ratings": days_raw["bad_ratings"],
+           "receipts": defaultdict(float), "revenue": defaultdict(float), "units": defaultdict(float),
+           "product_revenue": defaultdict(float), "groups": defaultdict(lambda: defaultdict(float)), "wolt": {}}
+    # the first day -> the first day of its period, so the opening period is not a normal one
+    for name in ("first_store", "first_wolt"):
+        raw[name] = {b: key(d) or d for b, d in days_raw[name].items()}
+    for name in ("receipts", "revenue"):
+        for (b, d), v in days_raw[name].items():
+            if (s := key(d)) is not None:
+                raw[name][(b, s)] += v * scale(s)
+    for b, d, product, group, n, paid in days_raw["lines"]:
+        if (s := key(d)) is not None:
+            raw["units"][(b, s, product)] += float(n) * scale(s)
+            raw["product_revenue"][(b, s, product)] += float(paid) * scale(s)
+            raw["groups"][product][group] += float(n)
+    wolt = defaultdict(lambda: [0.0, 0.0, 0, 0])
+    for (b, d), (n, gross, good, bad) in days_raw["wolt"].items():
+        if (s := key(d)) is not None:
+            w = wolt[(b, s)]
+            w[0] += n * scale(s)
+            w[1] += gross * scale(s)
+            w[2] += good
+            w[3] += bad
+    raw["wolt"] = {k: tuple(v) for k, v in wolt.items()}
+    raw["receipts"], raw["revenue"] = dict(raw["receipts"]), dict(raw["revenue"])
+    raw["units"], raw["product_revenue"] = dict(raw["units"]), dict(raw["product_revenue"])
+    return raw
+
+
+def numbers(kind: str, start: datetime.date, conn) -> dict:
+    """The period's numbers and flags, like a day file of the daily report, plus "period"."""
+    periods = bounds(kind, start)
+    days_raw = fetch(conn, periods[0][0], periods[-1][1], start)
+    out = compute(per_period(days_raw, periods), start, normal=[s for s, _ in periods[:-1]])
+    for b, info in out["branches"].items():  # the real first days for the PDF (compute got the period's)
+        bid = info["id"]
+        for name in ("first_store", "first_wolt"):
+            if days_raw[name].get(bid):
+                info[name] = str(days_raw[name][bid])
+    last = periods[-1][1] - datetime.timedelta(days=1)
+    out["period"] = {"kind": kind, "start": str(start), "end": str(last), "days": (periods[-1][1] - start).days,
+                     "normal_periods": [[str(s), str(e - datetime.timedelta(days=1))] for s, e in periods[:-1]]}
+    out["flags"] = find(out, rules=rules(kind, out["period"]["days"]))
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser(description="A week's or a month's report numbers.")
+    parser.add_argument("--period", choices=["week", "month"], required=True)
+    parser.add_argument("--start", type=datetime.date.fromisoformat, help="the first day; default: the last complete one")
+    args = parser.parse_args()
+    start = args.start or last_complete(args.period, datetime.date.today())
+    with connect() as conn:
+        print(json.dumps(numbers(args.period, start, conn), ensure_ascii=False, indent=1, default=str))
+
+
+if __name__ == "__main__":
+    main()

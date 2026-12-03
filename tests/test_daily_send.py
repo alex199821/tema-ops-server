@@ -10,9 +10,9 @@ def day(lines, good=4, bad=()):
             "wolt": {"branches": {"სანაპირო": {}}, "total": {"good": good}, "bad_ratings": list(bad)}}
 
 
-def filled(name, fills):
-    changes = 0 if name == "daily_report_quiet" else int(name.rsplit("_", 1)[1])
-    return re.sub(r"\{\{(\d+)\}\}", lambda m: fills[int(m.group(1)) - 1], body(changes))
+def filled(name, fills, kind=None):
+    changes = 0 if name.endswith("_quiet") else int(name.rsplit("_", 1)[1])
+    return re.sub(r"\{\{(\d+)\}\}", lambda m: fills[int(m.group(1)) - 1], body(changes, kind))
 
 
 def test_the_template_with_its_fill_ins_is_exactly_the_message():
@@ -30,3 +30,12 @@ def test_fill_ins_are_never_empty_and_have_no_line_breaks():
     for lines in ([], ["ერთი", "ორი"]):
         for f in template(day(lines))[1]:
             assert f.strip() and "\n" not in f
+
+
+def test_weekly_and_monthly_templates_are_exactly_their_messages():
+    for kind, start, end in (("week", "2026-11-23", "2026-11-29"), ("month", "2026-11-01", "2026-11-30")):
+        for lines in ([], ["ერთი", "ორი"]):
+            numbers = {**day(lines), "period": {"kind": kind, "start": start, "end": end}}
+            name, fills = template(numbers)
+            assert name.startswith({"week": "weekly_report_", "month": "monthly_report_"}[kind])
+            assert filled(name, fills, kind) == message(numbers, lines)
