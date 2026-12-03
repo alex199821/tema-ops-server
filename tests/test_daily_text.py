@@ -2,7 +2,7 @@
 a fake model stands in for it."""
 from types import SimpleNamespace
 
-from tema_ops.daily_report.text import ATTACHED, CLOSING, ai_lines, check, facts, message
+from tema_ops.daily_report.text import ATTACHED, CLOSING, INTRO, ai_lines, check, facts, message
 
 FLAGS = [{"kind": "closed", "branch": "სანაპირო", "hours": [[13, 21]], "change": -37.6, "wolt_change": None,
           "weight": 1e12, "key": None},
@@ -31,7 +31,7 @@ def test_a_quiet_day():
 def test_a_day_with_changes_and_a_bad_rating():
     bad = [{"branch": "სანაპირო", "time": "14:32", "rating": 2, "comment": "როლი ცივი იყო", "tags": []}]
     assert message(day(good=2, bad=bad), ["ერთი", "ორი"]).split("\n") == [
-        "თემა · 30 ნოემბერი 2026, ორშაბათი", "",
+        "თემა · 30 ნოემბერი 2026, ორშაბათი", "", INTRO, "",
         "⚠️ 2 ცვლილება:", "1. ერთი", "2. ორი", "",
         "⭐ Wolt: 1 ცუდი შეფასება — სანაპირო, 2★, „როლი ცივი იყო“", "ასევე იყო 2 დადებითი შეფასება", "",
         "დანარჩენი სტაბილურია ✅", "% — წინა 4 კვირის იმავე დღის საშუალოსთან შედარებით", "", ATTACHED, "", CLOSING]

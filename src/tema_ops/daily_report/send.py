@@ -3,8 +3,9 @@
 A template is the only way to message someone who hasn't written to the bot in the last 24 hours. Its text
 is fixed (approved by Meta); code fills in the date, the change lines and the Wolt rating lines. A fill-in
 can't hold a line break or be empty, so there is one template per number of change lines:
-daily_report_quiet (none), daily_report_1 … daily_report_5; the same for weekly_report_* and
-monthly_report_*. Their text is the same as text.message().
+daily_report_quiet (none) and tema_report_1 … tema_report_5, shared by the daily, weekly and monthly
+report (what the report is about and the comparison line are fill-ins). Their text is the same as
+text.message().
 The PDF goes in as the template's document header.
 
 Goes to REPORT_TO in .env (comma-separated), else to the first WHATSAPP_ALLOWED_NUMBERS.
@@ -15,27 +16,27 @@ from pathlib import Path
 
 import httpx
 
-from tema_ops.daily_report.text import stars, title
+from tema_ops.daily_report.text import ATTACHED, CLOSING, INTRO, compared, stars, title
 
 LANGUAGE = "ka"
 NO_RATINGS = "⭐ Wolt: შეფასება არ ყოფილა"  # a fill-in can't be empty
 NOTHING = "—"
 
 
-KINDS = {None: ("daily_report", "", "% — წინა 4 კვირის იმავე დღის საშუალოსთან შედარებით"),
-         "week": ("weekly_report", "კვირის რეპორტი · ", "% — წინა 4 კვირის საშუალოსთან შედარებით"),
-         "month": ("monthly_report", "თვის რეპორტი · ", "% — წინა 4 თვის დღიურ საშუალოსთან შედარებით")}
+QUIET = "daily_report_quiet"  # a day, week or month without changes
+CHANGES = "tema_report_{}"   # 1 to 5 change lines; shared by the daily, weekly and monthly report
 
 
-def body(changes: int, kind: str | None = None) -> str:
-    """The body text of a template, exactly as submitted to Meta (daily: 3 Dec 2026)."""
-    _, label, compared = KINDS[kind]
-    end = "📎 დეტალური რეპორტი მიმაგრებულია PDF ფაილად.\n\nთუ დამატებითი კითხვები ან თხოვნები გაქვთ, აქ ვარ, რომ დაგეხმაროთ!"
+def body(changes: int) -> str:
+    """The body text of a template, exactly as submitted to Meta (3 Dec 2026). {{1}} = what the report is
+    about (the day, "კვირის რეპორტი · …" or "თვის რეპორტი · …"); with changes, the last fill-in is the
+    comparison line."""
+    end = f"{ATTACHED}\n\n{CLOSING}"
     if changes == 0:
-        return f"თემა · {label}{{{{1}}}}\n\n✅ ყველა ფილიალი სტაბილურია.\n{{{{2}}}}\n\n" + end
+        return "თემა · {{1}}\n\n✅ ყველა ფილიალი სტაბილურია.\n{{2}}\n\n" + end
     numbered = "\n".join(f"{i}. {{{{{i + 1}}}}}" for i in range(1, changes + 1))
-    return (f"თემა · {label}{{{{1}}}}\n\n⚠️ {changes} ცვლილება:\n{numbered}\n\n{{{{{changes + 2}}}}}\n{{{{{changes + 3}}}}}\n\n"
-            f"დანარჩენი სტაბილურია ✅\n{compared}\n\n" + end)
+    return (f"თემა · {{{{1}}}}\n\n{INTRO}\n\n⚠️ {changes} ცვლილება:\n{numbered}\n\n"
+            f"{{{{{changes + 2}}}}}\n{{{{{changes + 3}}}}}\n\nდანარჩენი სტაბილურია ✅\n{{{{{changes + 4}}}}}\n\n" + end)
 
 
 def recipients() -> list:
@@ -45,14 +46,12 @@ def recipients() -> list:
 
 def template(numbers: dict) -> tuple:
     """(template name, its body fill-ins in order) for the message."""
-    kind = (numbers.get("period") or {}).get("kind")
-    prefix, label, _ = KINDS[kind]
-    when = title(numbers).removeprefix(label)  # the date, the week's dates or the month
-    lines, counted = numbers["message_lines"], kind is not None
+    counted = bool(numbers.get("period"))
+    lines = numbers["message_lines"]
     if not lines:
-        return f"{prefix}_quiet", [when, (stars(numbers["wolt"], True, counted) or [NO_RATINGS])[0]]
+        return QUIET, [title(numbers), (stars(numbers["wolt"], True, counted) or [NO_RATINGS])[0]]
     rating = (stars(numbers["wolt"], False, counted) + [NOTHING])[:2]  # without Wolt data there is only 1 line
-    return f"{prefix}_{len(lines)}", [when, *lines, *rating]
+    return CHANGES.format(len(lines)), [title(numbers), *lines, *rating, compared(numbers)]
 
 
 def send(pdf: Path, numbers: dict, to: str) -> str:

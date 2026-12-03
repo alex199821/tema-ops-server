@@ -29,6 +29,7 @@ COMMENT_MAX = 80  # a long customer comment is cut here in the message (the PDF 
 # window, in which the bot may answer her freely.
 CLOSING = "თუ დამატებითი კითხვები ან თხოვნები გაქვთ, აქ ვარ, რომ დაგეხმაროთ!"
 ATTACHED = "📎 დეტალური რეპორტი მიმაგრებულია PDF ფაილად."  # every message goes out with the day's PDF
+INTRO = "ეს არის თქვენ მიერ მოთხოვნილი ოპერაციული რეპორტი თემას ანგარიშისთვის."  # on days with changes
 
 PROMPT = """You write the change lines of a short daily WhatsApp report for the CEO of Tema, a fast-food and
 coffee chain in Tbilisi. Code has already found what changed in the report's period (a day, a week or a month); you only put each
@@ -109,7 +110,7 @@ def message(numbers: dict, lines: list) -> str:
     if not lines:
         return "\n".join([top, "", "✅ ყველა ფილიალი სტაბილურია.", *stars(numbers["wolt"], True, counted),
                           "", ATTACHED, "", CLOSING])
-    return "\n".join([top, "", f"⚠️ {len(lines)} ცვლილება:",
+    return "\n".join([top, "", INTRO, "", f"⚠️ {len(lines)} ცვლილება:",
                       *[f"{i}. {line}" for i, line in enumerate(lines, 1)], "",
                       *stars(numbers["wolt"], False, counted), "",
                       "დანარჩენი სტაბილურია ✅", compared(numbers), "",
