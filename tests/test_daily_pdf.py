@@ -70,3 +70,16 @@ def test_black_and_white_pages():
 def test_the_pdf_is_written(tmp_path):
     out = pdf.render(numbers(), tmp_path / "day.pdf")
     assert out.read_bytes().startswith(b"%PDF")
+
+
+def test_a_weeks_average_rating_gets_a_line_chart():
+    week = {"period": {"kind": "week"}, "wolt": {"ratings": {
+        "periods": [{"start": f"2026-10-{d:02d}", "average": a} for d, a in ((5, 4.6), (12, 3.9), (19, 4.75))],
+        "normal": 4.5}}}
+    chart = pdf.ratings_chart(week, pdf.COLORS[False])
+    assert chart["title"] == "Wolt-ის საშუალო შეფასება კვირების მიხედვით"
+    assert chart["note"].startswith("ჩვეულებრივ: 4.50. ")
+    svg = chart["svg"]
+    assert svg.startswith("<svg") and ">19.10<" in svg and ">4.75<" in svg  # this week labelled
+    assert ">3.5<" in svg and ">5<" in svg  # a week under 4★ moves the bottom down
+    assert pdf.ratings_chart({"wolt": {}}, pdf.COLORS[False]) is None  # a day: no chart

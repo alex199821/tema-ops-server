@@ -2,7 +2,7 @@
 a fake model stands in for it."""
 from types import SimpleNamespace
 
-from tema_ops.daily_report.text import ATTACHED, CLOSING, INTRO, ai_lines, check, facts, message
+from tema_ops.daily_report.text import ATTACHED, CLOSING, INTRO, ai_lines, check, facts, message, stars, versus
 
 FLAGS = [{"kind": "closed", "branch": "სანაპირო", "hours": [[13, 21]], "change": -37.6, "wolt_change": None,
           "weight": 1e12, "key": None},
@@ -67,3 +67,17 @@ def test_an_answer_that_isnt_json_gives_all_code_lines():
     lines, notes = ai_lines(FLAGS, FakeModel("sorry"))
     assert lines == [facts(FLAGS)[0]["plain"], facts(FLAGS)[1]["plain"]]
     assert notes[0].startswith("Gemini failed")
+
+
+def test_a_weeks_average_rating_is_told_against_its_normal():
+    # made-up week: 50 ratings, 4 of them bad, 4.7★ on average; usually 4.5★
+    week = {"average": 4.7, "rated": 50, "bad": 4}
+    wolt = {"branches": {"ა": {}}, "total": {"good": 46}, "bad_ratings": [],
+            "ratings": {"periods": [{"average": 4.5, "rated": 40, "bad": 6}, week], "normal": 4.5}}
+    assert stars(wolt, False, counted=True) == ["⭐ Wolt-ის საშუალო შეფასება: 4.70 (ჩვეულებრივ 4.50) — უკეთესი",
+                                                "ცუდი შეფასება: 4 (სულ 50 შეფასებიდან), სია PDF-ში"]
+    assert stars(wolt, True, counted=True) == ["⭐ Wolt-ის საშუალო შეფასება: 4.70 (ჩვეულებრივ 4.50) — უკეთესი"]
+    week["bad"] = 0
+    assert stars(wolt, False, counted=True)[1] == "ცუდი შეფასება არ ყოფილა (სულ 50 შეფასება)"
+    assert versus(4.62, 4.6) == "4.62 (ჩვეულებრივ 4.60) — იგივე"  # a couple of ratings: the same
+    assert versus(4.4, 4.6).endswith("— უარესი")

@@ -17,6 +17,7 @@ Usage (from the saved day file, no database, no AI):
 import argparse
 import datetime
 import json
+import math
 import os
 import sys
 from decimal import ROUND_HALF_UP, Decimal
@@ -243,6 +244,64 @@ def new_branch_note(numbers: dict) -> str:
     return f"{note} {OLD_DOLABAURI_NOTE}"
 
 
+CHART_W, CHART_H = 499, 100  # pt: the whole column
+
+
+def line_chart(values: list, labels: list, normal: float | None, low: float, high: float, c: dict) -> str:
+    """The average rating over the last periods as a line chart (inline SVG, no colour: the trend is what
+    matters), from low to high. The last point = this period, bigger and with its value; the dashed line
+    = the normal."""
+    left, right, top, bottom = 18, 18, 14, 14  # right: room for half of the last label ("11.2026")
+    w, h = CHART_W - left - right, CHART_H - top - bottom
+
+    def at(v):
+        return top + h - h * (v - low) / (high - low)
+
+    x = [left + (w * i / (len(values) - 1) if len(values) > 1 else w / 2) for i in range(len(values))]
+    y = [at(v) for v in values]
+    font = 'font-family="Archivo, NotoGeo" font-size="7"'
+    out = [f'<svg width="{CHART_W}pt" height="{CHART_H}pt" viewBox="0 0 {CHART_W} {CHART_H}">']
+    for tick in (low, (low + high) / 2, high):  # recessive grid with its values
+        out.append(f'<line x1="{left}" x2="{left + w}" y1="{at(tick):.1f}" y2="{at(tick):.1f}" stroke="{c["border"]}" '
+                   'stroke-width="0.5"/>')
+        out.append(f'<text x="{left - 4}" y="{at(tick) + 2.5:.1f}" text-anchor="end" fill="{c["secondary"]}" {font}>'
+                   f'{tick:g}</text>')
+    if normal is not None:
+        out.append(f'<line x1="{left}" x2="{left + w}" y1="{at(normal):.1f}" y2="{at(normal):.1f}" '
+                   f'stroke="{c["secondary"]}" stroke-width="1" stroke-dasharray="3 2"/>')
+    out.append(f'<polyline points="{" ".join(f"{a:.1f},{b:.1f}" for a, b in zip(x, y))}" fill="none" '
+               f'stroke="{c["text"]}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>')
+    for i, (a, b) in enumerate(zip(x, y)):
+        last = i == len(x) - 1
+        out.append(f'<circle cx="{a:.1f}" cy="{b:.1f}" r="{3.5 if last else 2}" fill="{c["text"]}" '
+                   f'stroke="{c["page"]}" stroke-width="{1.5 if last else 0.75}"/>')
+        out.append(f'<text x="{a:.1f}" y="{top + h + 10}" text-anchor="middle" fill="{c["secondary"]}" {font}>{labels[i]}</text>')
+    above = min(y[-1], at(normal) if normal is not None else y[-1]) - 6  # over the dashed line, not on it
+    out.append(f'<text x="{x[-1]:.1f}" y="{above:.1f}" text-anchor="middle" fill="{c["text"]}" '
+               f'font-family="Archivo" font-weight="800" font-size="8">{values[-1]:.2f}</text>')
+    return "".join(out) + "</svg>"
+
+
+def ratings_chart(numbers: dict, c: dict) -> dict | None:
+    """The week's / month's average Wolt rating over the last 8 periods (periods.ratings_trend), from 4★
+    to 5★ (lower when a period falls under 4★)."""
+    trend = numbers["wolt"].get("ratings") if numbers.get("period") else None
+    rows = [r for r in (trend or {}).get("periods", []) if r["average"] is not None]
+    if len(rows) < 2 or rows[-1] is not trend["periods"][-1]:
+        return None
+    week = numbers["period"]["kind"] == "week"
+    labels = [f"{datetime.date.fromisoformat(r['start']):{'%d.%m' if week else '%m.%Y'}}" for r in rows]
+    values, normal = [r["average"] for r in rows], trend["normal"]
+    low = min(4, math.floor(2 * min(values + ([normal] if normal is not None else []))) / 2)
+    one, of, by = ("კვირა", "კვირის", "კვირების") if week else ("თვე", "თვის", "თვეების")
+    before = min(4, len(trend["periods"]) - 1)
+    usual = f"ჩვეულებრივ: {normal:.2f}. " if normal is not None else ""
+    return {"title": f"Wolt-ის საშუალო შეფასება {by} მიხედვით",
+            "svg": line_chart(values, labels, normal, low, 5, c),
+            "note": (f"{usual}ბოლო წერტილი — ეს {one}; წყვეტილი ხაზი — ჩვეულებრივ (წინა {before} {of} ყველა "
+                     f"შეფასება ერთად). {one} ნაჩვენებია პირველი დღით.")}
+
+
 def bad_review(r: dict) -> dict:
     comment = r["comment"].strip().replace("\n", " ")
     return {"where": f"{r['branch']} · {r['time']} · {r['rating']}",
@@ -323,6 +382,7 @@ def context(numbers: dict, dark: bool = DARK) -> dict:
         "store_rows": table_rows(store, numbers, store_cells),
         "branch_note": new_branch_note(numbers),
         "wolt_rows": table_rows(wolt, numbers, wolt_cells) if wolt["branches"] else [],
+        "ratings": ratings_chart(numbers, c),
         "bad_reviews": [bad_review(r) for r in wolt.get("bad_ratings", [])],
         "products_note": (f"ცალი. ცვლილება — {t['products']}. ცხრილშია პროდუქტი, "
                           f"რომელიც ჩვეულებრივ დღეში {TABLE_MIN}-ზე მეტს იყიდება; დანარჩენი — ცხრილის ქვემოთ, ერთ ხაზზე."),

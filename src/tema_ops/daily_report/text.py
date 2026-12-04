@@ -89,10 +89,29 @@ def rating(r: dict) -> str:
     return f"{r['branch']}, {r['rating']}★, " + (f"„{comment}“" if comment else "კომენტარის გარეშე")
 
 
+SAME_RATING = 0.05  # ★: closer to the normal than this is "the same" (a couple of ratings move it this much)
+
+
+def versus(now: float, normal: float) -> str:
+    """4.7, 4.5 -> "4.70 (ჩვეულებრივ 4.50) — უკეთესი": an average rating next to its normal, in words."""
+    word = "იგივე" if abs(now - normal) < SAME_RATING else "უკეთესი" if now > normal else "უარესი"
+    return f"{now:.2f} (ჩვეულებრივ {normal:.2f}) — {word}"
+
+
 def stars(wolt: dict, quiet: bool, counted: bool = False) -> list:
-    """The Wolt ratings lines. counted = a week or a month: the bad ratings per branch, not each one."""
+    """The Wolt ratings lines. counted = a week or a month: the average rating against its normal (the 4
+    periods before; periods.ratings_trend), or, without one, the bad ratings per branch."""
     if not wolt["branches"]:
         return ["⭐ Wolt: ამ დღის მონაცემები არ გვაქვს"]
+    trend = wolt.get("ratings") or {}
+    now = (trend.get("periods") or [{}])[-1]
+    if counted and trend.get("normal") is not None and now.get("average") is not None:
+        line = f"⭐ Wolt-ის საშუალო შეფასება: {versus(now['average'], trend['normal'])}"
+        if quiet:
+            return [line]
+        bad = (f"ცუდი შეფასება: {now['bad']} (სულ {now['rated']} შეფასებიდან), სია PDF-ში" if now["bad"]
+               else f"ცუდი შეფასება არ ყოფილა (სულ {now['rated']} შეფასება)")
+        return [line, bad]
     good, bad = wolt["total"]["good"], wolt["bad_ratings"]
     if bad and counted:
         per = Counter(r["branch"] for r in bad).most_common()

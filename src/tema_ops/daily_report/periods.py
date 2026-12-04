@@ -9,6 +9,10 @@ Rules (agreed 3 Dec 2026, to test; may change):
 - A branch's first period (it opened during it) and a period without any receipts are not normal periods.
 - Flags: weekly 5%, monthly 3% for sales, Wolt and products; the daily minimum units / orders times the
   number of days. No "only news" rule and no empty hours (those are for days).
+- Wolt ratings (4 Dec 2026, the owner: the counts alone show no trend): the average rating (1–5★) per
+  period for the last 8 periods (the PDF's line chart), and its normal = all the ratings of the 4 periods
+  before. An average, not counts: counts grow with the number of orders. Periods before Wolt's first
+  order are left out.
 
 Usage (prints the numbers' JSON; run.py --period week|month makes the whole report):
   uv run python src/tema_ops/daily_report/periods.py --period week --start 2026-11-23
@@ -22,6 +26,7 @@ from tema_ops.daily_report.day_numbers import compute
 from tema_ops.daily_report.flags import PRODUCT_MIN_UNITS, SOLD_ZERO_MIN, WOLT_MIN_ORDERS, connect, find
 
 PERIODS = 4  # compared with this many periods before
+TREND = 8    # periods in the ratings charts
 CUTOFF = {"week": 5, "month": 3}  # % for sales, Wolt orders and products
 
 
@@ -130,6 +135,35 @@ def per_period(days_raw: dict, periods: list) -> dict:
     return raw
 
 
+def average(stars: int, rated: int) -> float | None:
+    return stars / rated if rated else None
+
+
+def ratings_trend(kind: str, start: datetime.date, conn) -> dict:
+    """Wolt's average rating per period, the last TREND periods up to this one, oldest first:
+    {"periods": [{"start", "end", "rated", "bad", "average"}], "normal": the average or None}.
+    The normal = all the ratings of the 4 periods before together (each rating counts the same)."""
+    spans = [(start - datetime.timedelta(weeks=k), start - datetime.timedelta(weeks=k - 1)) if kind == "week"
+             else (month_start(start, k), month_start(start, k - 1)) for k in range(TREND - 1, -1, -1)]
+    first_order = conn.execute("SELECT min(received_at)::date FROM wolt.orders WHERE status = 'DELIVERED'").fetchone()[0]
+    spans = [(s, e) for s, e in spans if first_order and s >= first_order]
+    counts = defaultdict(lambda: [0, 0, 0])  # ratings, their stars added up, bad ones
+    if spans:
+        for day, rated, stars, bad in conn.execute(
+                "SELECT received_at::date, count(rating), coalesce(sum(rating), 0), count(*) FILTER (WHERE rating <= 3) "
+                "FROM wolt.orders WHERE status = 'DELIVERED' AND received_at >= %(start)s AND received_at < %(end)s "
+                "GROUP BY 1", {"start": spans[0][0], "end": spans[-1][1]}).fetchall():
+            span = next(s for s, e in spans if s <= day < e)
+            for i, v in enumerate((rated, stars, bad)):
+                counts[span][i] += v
+    rows = [{"start": str(s), "end": str(e - datetime.timedelta(days=1)), "rated": counts[s][0],
+             "bad": counts[s][2], "average": average(counts[s][1], counts[s][0])} for s, e in spans]
+    before = [counts[s] for s, _ in spans[:-1][-PERIODS:]]
+    if not rows or rows[-1]["start"] != str(start):
+        return {"periods": rows, "normal": None}
+    return {"periods": rows, "normal": average(sum(b[1] for b in before), sum(b[0] for b in before))}
+
+
 def numbers(kind: str, start: datetime.date, conn) -> dict:
     """The period's numbers and flags, like a day file of the daily report, plus "period"."""
     periods = bounds(kind, start)
@@ -144,6 +178,7 @@ def numbers(kind: str, start: datetime.date, conn) -> dict:
     out["period"] = {"kind": kind, "start": str(start), "end": str(last), "days": (periods[-1][1] - start).days,
                      "normal_periods": [[str(s), str(e - datetime.timedelta(days=1))] for s, e in periods[:-1]]}
     out["flags"] = find(out, rules=rules(kind, out["period"]["days"]))
+    out["wolt"]["ratings"] = ratings_trend(kind, start, conn)
     return out
 
 
