@@ -316,9 +316,9 @@ def context(numbers: dict, dark: bool = DARK) -> dict:
         "compare_note": (f"% — შედარება {t['compare']}. "
                          "დახურული დღეები არ ითვლება. „—“ = შესადარებელი მონაცემი არ არის."),
         "lines": [flag_line(f, numbers) for f in flags],
-        "stats": [stat("შემოსავალი (ფილიალები + Wolt)", "revenue", money, combined(numbers), numbers),
-                  stat("ჩეკები", "receipts", count, store, numbers),
-                  stat("საშუალო ჩეკი", "avg_receipt", average, store, numbers)],
+        # the whole revenue in its own block, above the branches (layout A, the owner's choice 4 Dec 2026);
+        # receipts and the average receipt are in the branch table's total rows
+        "total": stat("სულ · ფილიალები + Wolt", "revenue", money, combined(numbers), numbers),
         "store_rows": table_rows(store, numbers, store_cells),
         "branch_note": new_branch_note(numbers),
         "wolt_rows": table_rows(wolt, numbers, wolt_cells) if wolt["branches"] else [],

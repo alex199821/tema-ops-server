@@ -53,6 +53,14 @@ def test_products_go_to_the_table_or_the_line_under_it():
     assert [r["name"] for r in sections["თემას სასმელები"]["rows"]] == ["ფრეში"]  # Tema's own, not bought-in
 
 
+def test_the_total_is_store_plus_wolt_in_its_own_block():
+    # made-up day: 3 × 2 000 store + 2 × 900 Wolt; the new branch has no Wolt
+    total = pdf.context(numbers())["total"]
+    assert total["label"] == "სულ · ფილიალები + Wolt"
+    assert total["value"] == "7 800 ₾"
+    assert total["second"]["value"] == "5 800 ₾"  # without the new branch
+
+
 def test_black_and_white_pages():
     day = numbers()
     assert "background: #181717" in pdf.html(day, dark=True)

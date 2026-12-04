@@ -73,16 +73,15 @@ h3 { font-family: Archivo, NotoGeo; font-weight: 700; font-size: 11pt; line-heig
 .lines span.up, .lines span.down, .lines span.flat { font-weight: 600; }
 .up { color: {{ c.up }}; } .down { color: {{ c.down }}; } .flat { color: {{ c.flat }}; }
 
-/* stat tiles */
-table.stats { width: 499pt; border-collapse: collapse; table-layout: fixed; margin: 0 0 8pt; }
-td.stat { width: 158pt; vertical-align: top; border-top: 0.5pt solid {{ c.border }}; padding: 8pt 0 0 0; }
-td.gap { width: 12.5pt; }
-.stat .label { font-weight: 600; font-size: 8pt; line-height: 11pt; color: {{ c.secondary }}; margin-bottom: 2pt; }
-.stat .value { font-weight: 800; font-size: 24pt; line-height: 28pt; letter-spacing: -0.3pt; margin-bottom: 2pt; }
-.stat .caption { font-size: 8pt; line-height: 13pt; color: {{ c.secondary }}; margin-left: 4pt; }
-.stat .second { padding-top: 4pt; }
-.stat .second .label { margin-bottom: 1pt; }
-.stat .second .v { font-weight: 600; margin-right: 4pt; }
+/* the whole revenue (store + Wolt): its own block, apart from the branches */
+.total { background: {{ c.surface }}; border: 0.5pt solid {{ c.border }}; padding: 8pt 12pt; }
+.total .label { font-weight: 600; font-size: 9pt; line-height: 12pt; color: {{ c.secondary }}; margin-bottom: 2pt; }
+.total .value { font-weight: 800; font-size: 28pt; line-height: 32pt; letter-spacing: -0.3pt; margin-bottom: 1pt; }
+.total .caption { font-size: 9pt; line-height: 13pt; color: {{ c.secondary }}; margin-left: 4pt; }
+.total .second { margin-left: 14pt; }
+.total .second .name { color: {{ c.secondary }}; margin-right: 4pt; }
+.total .second .v { font-weight: 600; margin-right: 4pt; }
+h2 .note { font-family: Archivo, NotoGeo; font-weight: 600; font-size: 10pt; letter-spacing: 0; color: {{ c.secondary }}; margin-left: 4pt; }
 
 /* tables */
 table.t { width: 499pt; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
@@ -138,23 +137,15 @@ table.t tr.first-total { border-top: 1pt solid {{ c.text }}; }
 </section>
 
 <section>
-  <h2 class="display">{{ "ფილიალი"|caps }}</h2>
-  <table class="stats"><tr>
-    {% for s in stats %}
-    <td class="stat">
-      <p class="label">{{ s.label }}</p>
-      <p class="value">{{ s.value }}</p>
-      <p>{{ chg(s.change) }}<span class="caption">{{ s.caption }}</span></p>
-      {% if s.second %}
-      <div class="second">
-        <p class="label">{{ s.second.label }}</p>
-        <p><span class="v">{{ s.second.value }}</span>{{ chg(s.second.change) }}</p>
-      </div>
-      {% endif %}
-    </td>
-    {% if not loop.last %}<td class="gap"></td>{% endif %}
-    {% endfor %}
-  </tr></table>
+  <div class="total">
+    <p class="label">{{ total.label }}</p>
+    <p class="value">{{ total.value }}</p>
+    <p>{{ chg(total.change) }}<span class="caption">{{ total.caption }}</span>{% if total.second %}<span class="second"><span class="name">{{ total.second.label }}</span><span class="v">{{ total.second.value }}</span>{{ chg(total.second.change) }}</span>{% endif %}</p>
+  </div>
+</section>
+
+<section>
+  <h2 class="display">{{ "ფილიალები"|caps }}<span class="note">ადგილზე</span></h2>
   <table class="t">
     <colgroup><col style="width:140pt"><col style="width:78pt"><col style="width:64pt"><col style="width:64pt"><col style="width:64pt"><col style="width:89pt"></colgroup>
     <tr class="head"><th>ფილიალი</th><th>შემოსავალი</th><th>ცვლილება</th><th>ჩეკები</th><th>ცვლილება</th><th>საშ. ჩეკი</th></tr>
