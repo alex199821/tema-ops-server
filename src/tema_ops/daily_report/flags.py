@@ -6,6 +6,11 @@ Rules (set with the owner on real data, 8 Sep – 1 Dec 2026: median 1 line a da
   = only a slow day, not closed). A whole day with no receipts / no Wolt orders: closed, or the data
   didn't come. A closed branch's sales change and Wolt drop go into the same line (one event, one
   line: on 1 Dec 2026 სანაპირო had 0 Wolt orders in its closed hours), and it gets no "sold 0" flags.
+- Total: all branches together, store + Wolt revenue added up (without the new branches, like with like),
+  up or down 10% or more (4 Dec 2026: a day when every branch fell, but none by 20%, got no line at all).
+  One branch swings a lot on an ordinary day, but the branches mostly don't swing together, so the total
+  is steadier: 10% there is about as rare as 20% for one branch. Not on a day with missing data (a day
+  without Wolt orders loaded would look like a big drop).
 - Store: a branch's sales up or down 20% or more against normal.
 - Wolt: a branch's orders up or down 25% or more, and by at least 5 orders.
 - New branches (day_numbers.py: under 2 months old): only drops; growing is what they do.
@@ -31,9 +36,10 @@ from pathlib import Path
 import psycopg
 from dotenv import find_dotenv, load_dotenv
 
-from tema_ops.daily_report.day_numbers import compute, fetch
+from tema_ops.daily_report.day_numbers import combined, compute, fetch
 
 CLOSED_MIN_RECEIPTS = 10
+TOTAL = 10
 STORE = 20
 WOLT, WOLT_MIN_ORDERS = 25, 5
 PRODUCT, PRODUCT_MIN_UNITS = 25, 20
@@ -43,13 +49,19 @@ MAX_LINES = 5
 OWN_GROUPS = {"მზა პროდუქცია", "სენდვიჩები", "ყავა"}
 OWN_NAMES = {"ფრეში", "ლაიმონ ფრეში", "ლიმონათი"}  # drinks made in the branches; ცივი ჩაი is bought in
 FIRST = 1e12  # the weight of closed / missing: always before any change in ₾
+BRANCHES_OF = {"სანაპირო": "სანაპიროს", "ლისი": "ლისის", "დოლაბაური": "დოლაბაურის", "ივერთუბანი": "ივერთუბნის"}
 
 
 def is_own(product: dict) -> bool:
     return product["group"] in OWN_GROUPS or product["name"] in OWN_NAMES
 
 
-DAILY = {"store": STORE, "wolt": WOLT, "wolt_min_orders": WOLT_MIN_ORDERS, "product": PRODUCT,
+def without(new: list) -> str:
+    """"ივერთუბნის გარეშე" (one new branch) or "ახალი ფილიალების გარეშე"."""
+    return f"{BRANCHES_OF.get(new[0], new[0])} გარეშე" if len(new) == 1 else "ახალი ფილიალების გარეშე"
+
+
+DAILY = {"total": TOTAL, "store": STORE, "wolt": WOLT, "wolt_min_orders": WOLT_MIN_ORDERS, "product": PRODUCT,
          "product_min_units": PRODUCT_MIN_UNITS, "sold_zero_min": SOLD_ZERO_MIN}
 
 
@@ -63,6 +75,12 @@ def find(numbers: dict, recent: set = frozenset(), rules: dict = DAILY) -> list:
     missing = {m["branch"] for m in numbers["missing"] if m["source"] == "store"}
     for m in numbers["missing"]:
         flags.append({"kind": "missing", "branch": m["branch"], "source": m["source"], "weight": FIRST, "key": None})
+
+    whole = combined(numbers)
+    t = (whole["total_without_new"] or whole["total"])["revenue"]
+    if not numbers["missing"] and t["change"] is not None and abs(t["change"]) >= rules["total"]:
+        flags.append({"kind": "total", "change": t["change"], "today": t["today"], "normal": t["normal"],
+                      "without": numbers["new_branches"], "weight": abs(t["today"] - t["normal"]), "key": None})
 
     def big(stat, cutoff, branch):
         c = stat["change"]
@@ -132,6 +150,9 @@ def more_or_less(change: float) -> str:
 def describe(flag: dict) -> str:
     """The flag as a plain Georgian line: the message's fallback when the AI can't write it."""
     kind = flag["kind"]
+    if kind == "total":
+        whose = f", {without(flag['without'])}" if flag["without"] else ""
+        return f"სულ (ფილიალები + Wolt){whose} — შემოსავალი {more_or_less(flag['change'])} ({percent(flag['change'])})"
     if kind == "missing":
         what = "არცერთი ჩეკი" if flag["source"] == "store" else "არცერთი Wolt შეკვეთა"
         return f"{flag['branch']} — მთელი დღე {what}: დაკეტილი იყო ან მონაცემები არ მოვიდა"

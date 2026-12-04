@@ -46,7 +46,7 @@ def last_complete(kind: str, today: datetime.date) -> datetime.date:
 
 def rules(kind: str, days: int) -> dict:
     cut = CUTOFF[kind]
-    return {"store": cut, "wolt": cut, "wolt_min_orders": WOLT_MIN_ORDERS * days, "product": cut,
+    return {"total": cut, "store": cut, "wolt": cut, "wolt_min_orders": WOLT_MIN_ORDERS * days, "product": cut,
             "product_min_units": PRODUCT_MIN_UNITS * days, "sold_zero_min": SOLD_ZERO_MIN * days}
 
 

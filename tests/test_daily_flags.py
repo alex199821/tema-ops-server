@@ -56,6 +56,27 @@ def test_a_branch_down_20_percent_is_flagged_18_is_not():
     assert find(numbers(revenue={S: 1640.0})) == []
 
 
+def test_the_whole_chain_down_10_percent_is_a_line_even_when_no_branch_reaches_20():
+    # old branches: 2 × (2 000 store + 900 Wolt) = 5 800 ₾ normal; both stores −17.5% -> 5 100 ₾, −12%
+    flags = find(numbers(revenue={S: 1650.0, L: 1650.0}))
+    assert kinds(flags) == ["total"]
+    assert describe(flags[0]) == "სულ (ფილიალები + Wolt), ახალი გარეშე — შემოსავალი ნაკლები (−12%)"
+    assert find(numbers(revenue={S: 1750.0, L: 1750.0})) == []  # −8.6%
+
+
+def test_the_total_counts_wolt_too():
+    assert find(numbers(revenue={S: 1800.0, L: 1800.0})) == []  # stores −10%, Wolt as usual: −6.9%
+    # stores −10% and Wolt −20% (orders −20%: not a Wolt line on its own): −13.1%
+    flags = find(numbers(revenue={S: 1800.0, L: 1800.0}, wolt={S: (24, 720.0), L: (24, 720.0)}))
+    assert kinds(flags) == ["total"]
+
+
+def test_no_total_line_when_data_is_missing():
+    # a branch's Wolt orders didn't come: the total would look like a drop that didn't happen
+    flags = find(numbers(revenue={S: 1650.0, L: 1650.0}, wolt={S: (0, 0.0)}))
+    assert "total" not in kinds(flags) and kinds(flags)[0] == "missing"
+
+
 def test_a_new_branch_growing_is_not_flagged_but_dropping_is():
     assert find(numbers(revenue={N: 3000.0})) == []
     assert [(f["kind"], f["branch"]) for f in find(numbers(revenue={N: 1000.0}))] == [("store", "ახალი")]

@@ -19,7 +19,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from tema_ops.daily_report.flags import MAX_LINES, at, connect, describe, flagged_day, percent, save
+from tema_ops.daily_report.flags import MAX_LINES, at, connect, describe, flagged_day, percent, save, without
 
 MONTHS = ["იანვარი", "თებერვალი", "მარტი", "აპრილი", "მაისი", "ივნისი", "ივლისი", "აგვისტო", "სექტემბერი",
           "ოქტომბერი", "ნოემბერი", "დეკემბერი"]
@@ -43,6 +43,8 @@ Rules:
   other number.
 - At most 110 characters, no line breaks, no emoji, no "!", no judging words (კარგი, ცუდი, საგანგაშო…).
 - Never guess a reason. Only for kind "closed": say plainly that the branch was not working in those hours.
+- "total" = all branches together, store and Wolt revenue added up ("without" = new branches left out of it:
+  say so); start the line with "სულ".
 - "store" = sales in the branch (not Wolt); "wolt" = Wolt delivery orders; "zero" = the product sold nothing
   there although it usually sells the given number in such a period; "product" = the product sold more or less than the
   period as a whole would explain.
@@ -127,6 +129,10 @@ def facts(flags: list) -> list:
                 fact[name] = f[name]
         if f["kind"] == "product":
             fact["where"] = "ყველა ფილიალი" if f["where"] == "all" else [at(b) for b in f["where"]]
+        if f["kind"] == "total":
+            fact["of"] = "ფილიალები + Wolt"
+            if f["without"]:
+                fact["without"] = without(f["without"])
         if f["kind"] == "closed":
             fact["hours"] = [f"{a:02d}:00–{b:02d}:00" for a, b in f["hours"]]
         for name in ("change", "wolt_change"):

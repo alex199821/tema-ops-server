@@ -77,6 +77,16 @@ def total(stats: list) -> dict:
     return {"today": today, "normal": normal, "change": change(today, normal)}
 
 
+def combined(numbers: dict) -> dict:
+    """The whole revenue: store + Wolt added up (Wolt orders are not rung up in IncoPOS, so nothing counts
+    twice; the owner's "total", 4 Dec 2026). {"total": {"revenue": …}, "total_without_new": … or None}.
+    Without any Wolt data (before Aug 2026): the store alone."""
+    parts = [numbers["store"]] + ([numbers["wolt"]] if numbers["wolt"]["branches"] else [])
+    return {suffix: None if any(p.get(suffix) is None for p in parts)
+            else {"revenue": total([p[suffix]["revenue"] for p in parts])}
+            for suffix in ("total", "total_without_new")}
+
+
 def empty_hours(branch: str, today: dict, normal: dict) -> list:
     """Runs of hours with no receipts that normally have some: [{branch, from, to, normal_receipts}].
     today = {hour: receipts}, normal = {hour: average receipts}. `to` is the hour the run ends (21 = 21:00)."""

@@ -24,7 +24,8 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from tema_ops.daily_report.flags import MAX_LINES, OWN_NAMES
+from tema_ops.daily_report.day_numbers import combined
+from tema_ops.daily_report.flags import MAX_LINES, OWN_NAMES, without
 from tema_ops.daily_report.text import MONTHS, WEEKDAYS, date_range
 
 DARK = True  # True: black pages (the default); False: white pages
@@ -57,7 +58,6 @@ MONTHS_ON = ["იანვარს", "თებერვალს", "მარ�
              "ოქტომბერს", "ნოემბერს", "დეკემბერს"]  # "2 ნოემბერს გაიხსნა"
 MONTHS_FROM = ["იანვრიდან", "თებერვლიდან", "მარტიდან", "აპრილიდან", "მაისიდან", "ივნისიდან", "ივლისიდან",
                "აგვისტოდან", "სექტემბრიდან", "ოქტომბრიდან", "ნოემბრიდან", "დეკემბრიდან"]  # "11 ნოემბრიდან"
-BRANCHES_OF = {"სანაპირო": "სანაპიროს", "ლისი": "ლისის", "დოლაბაური": "დოლაბაურის", "ივერთუბანი": "ივერთუბნის"}
 TAGS = {"FLAVOUR": "გემო", "TEXTURE": "კონსისტენცია", "PORTION_SIZE": "პორციის ზომა", "APPEARANCE": "გარეგნობა",
         "PACKAGING": "შეფუთვა"}  # Wolt's review tags
 
@@ -161,7 +161,12 @@ def flag_line(flag: dict, numbers: dict) -> dict:
             shown.append(p)
         text += (" — " + ", ".join(also) if also else "") + "."
         return {"warning": True, "parts": segments(text, *shown)}
-    if kind == "store":
+    if kind == "total":
+        p = change(flag["change"])["text"]
+        whose = f", {without(flag['without'])}" if flag["without"] else ""
+        text = (f"სულ, ფილიალები + Wolt{whose}: შემოსავალი {p} — {money(flag['today'])} "
+                f"(ჩვეულებრივ: {money(flag['normal'])}).")
+    elif kind == "store":
         s, p = numbers["store"]["branches"][branch]["revenue"], change(flag["change"])["text"]
         text = f"{branch}: გაყიდვები {p} — {money(s['today'])} (ჩვეულებრივ: {money(s['normal'])})."
     elif kind == "wolt":
@@ -187,16 +192,15 @@ def label(branch: str, numbers: dict) -> str:
 
 def without_text(numbers: dict) -> str:
     """"ივერთუბნის გარეშე" (one new branch) or "ახალი ფილიალების გარეშე"."""
-    new = numbers["new_branches"]
-    return f"{BRANCHES_OF.get(new[0], new[0])} გარეშე" if len(new) == 1 else "ახალი ფილიალების გარეშე"
+    return without(numbers["new_branches"])
 
 
 def stat(name: str, key: str, fmt, part: dict, numbers: dict) -> dict:
-    all_, old = part["total"][key], part["total_without_new"][key]
+    all_, old = part["total"][key], (part["total_without_new"] or {}).get(key)
     return {"label": name, "value": fmt(all_["today"]), "change": change(all_["change"]),
             "caption": f"(ჩვეულებრივ: {fmt(all_['normal'])})" if all_["normal"] is not None else "",
             "second": {"label": without_text(numbers) + ":", "value": fmt(old["today"]), "change": change(old["change"])}
-            if numbers["new_branches"] else None}
+            if old else None}
 
 
 def table_rows(part: dict, numbers: dict, cells) -> list:
@@ -312,7 +316,7 @@ def context(numbers: dict, dark: bool = DARK) -> dict:
         "compare_note": (f"% — შედარება {t['compare']}. "
                          "დახურული დღეები არ ითვლება. „—“ = შესადარებელი მონაცემი არ არის."),
         "lines": [flag_line(f, numbers) for f in flags],
-        "stats": [stat("შემოსავალი", "revenue", money, store, numbers),
+        "stats": [stat("შემოსავალი (ფილიალები + Wolt)", "revenue", money, combined(numbers), numbers),
                   stat("ჩეკები", "receipts", count, store, numbers),
                   stat("საშუალო ჩეკი", "avg_receipt", average, store, numbers)],
         "store_rows": table_rows(store, numbers, store_cells),
