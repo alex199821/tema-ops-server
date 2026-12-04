@@ -54,11 +54,11 @@ def test_products_go_to_the_table_or_the_line_under_it():
 
 
 def test_the_total_is_store_plus_wolt_in_its_own_block():
-    # made-up day: 3 × 2 000 store + 2 × 900 Wolt; the new branch has no Wolt
-    total = pdf.context(numbers())["total"]
-    assert total["label"] == "სულ · ფილიალები + Wolt"
-    assert total["value"] == "7 800 ₾"
-    assert total["second"]["value"] == "5 800 ₾"  # without the new branch
+    # made-up day: 3 branches × (2 000 ₾, 96 receipts) in the store, 2 × (900 ₾, 30 orders) on Wolt
+    revenue, receipts = pdf.context(numbers())["total"]
+    assert revenue["label"] == "სულ შემოსავალი · ფილიალები + Wolt"
+    assert (revenue["value"], revenue["second"]["value"]) == ("7 800 ₾", "5 800 ₾")  # second: without the new one
+    assert (receipts["value"], receipts["second"]["value"]) == ("348", "252")  # Wolt orders count as receipts
 
 
 def test_black_and_white_pages():

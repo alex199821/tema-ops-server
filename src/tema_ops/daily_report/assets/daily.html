@@ -76,9 +76,11 @@ h3 { font-family: Archivo, NotoGeo; font-weight: 700; font-size: 11pt; line-heig
 /* the whole revenue (store + Wolt): its own block, apart from the branches */
 .total { background: {{ c.surface }}; border: 0.5pt solid {{ c.border }}; padding: 8pt 12pt; }
 .total .label { font-weight: 600; font-size: 9pt; line-height: 12pt; color: {{ c.secondary }}; margin-bottom: 2pt; }
-.total .value { font-weight: 800; font-size: 28pt; line-height: 32pt; letter-spacing: -0.3pt; margin-bottom: 1pt; }
-.total .caption { font-size: 9pt; line-height: 13pt; color: {{ c.secondary }}; margin-left: 4pt; }
-.total .second { margin-left: 14pt; }
+.total table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.total td { vertical-align: top; padding: 0; }
+.total .value { font-weight: 800; font-size: 26pt; line-height: 30pt; letter-spacing: -0.3pt; margin-bottom: 1pt; }
+.total .caption { font-size: 8pt; line-height: 13pt; color: {{ c.secondary }}; margin-left: 4pt; }
+.total .second { font-size: 8pt; line-height: 12pt; }
 .total .second .name { color: {{ c.secondary }}; margin-right: 4pt; }
 .total .second .v { font-weight: 600; margin-right: 4pt; }
 h2 .note { font-family: Archivo, NotoGeo; font-weight: 600; font-size: 10pt; letter-spacing: 0; color: {{ c.secondary }}; margin-left: 4pt; }
@@ -138,9 +140,16 @@ table.t tr.first-total { border-top: 1pt solid {{ c.text }}; }
 
 <section>
   <div class="total">
-    <p class="label">{{ total.label }}</p>
-    <p class="value">{{ total.value }}</p>
-    <p>{{ chg(total.change) }}<span class="caption">{{ total.caption }}</span>{% if total.second %}<span class="second"><span class="name">{{ total.second.label }}</span><span class="v">{{ total.second.value }}</span>{{ chg(total.second.change) }}</span>{% endif %}</p>
+    <table><tr>
+      {% for s in total %}
+      <td>
+        <p class="label">{{ s.label }}</p>
+        <p class="value">{{ s.value }}</p>
+        <p>{{ chg(s.change) }}<span class="caption">{{ s.caption }}</span></p>
+        {% if s.second %}<p class="second"><span class="name">{{ s.second.label }}</span><span class="v">{{ s.second.value }}</span>{{ chg(s.second.change) }}</p>{% endif %}
+      </td>
+      {% endfor %}
+    </tr></table>
   </div>
 </section>
 

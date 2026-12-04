@@ -79,12 +79,19 @@ def total(stats: list) -> dict:
 
 def combined(numbers: dict) -> dict:
     """The whole revenue: store + Wolt added up (Wolt orders are not rung up in IncoPOS, so nothing counts
-    twice; the owner's "total", 4 Dec 2026). {"total": {"revenue": …}, "total_without_new": … or None}.
+    twice; the owner's "total", 4 Dec 2026): the revenue, and the receipts = store receipts + Wolt orders.
+    {"total": {"revenue": …, "receipts": …}, "total_without_new": … or None}.
     Without any Wolt data (before Aug 2026): the store alone."""
-    parts = [numbers["store"]] + ([numbers["wolt"]] if numbers["wolt"]["branches"] else [])
-    return {suffix: None if any(p.get(suffix) is None for p in parts)
-            else {"revenue": total([p[suffix]["revenue"] for p in parts])}
-            for suffix in ("total", "total_without_new")}
+    wolt = bool(numbers["wolt"]["branches"])
+    out = {}
+    for suffix in ("total", "total_without_new"):
+        store, w = numbers["store"].get(suffix), numbers["wolt"].get(suffix)
+        if store is None or (wolt and w is None):
+            out[suffix] = None
+            continue
+        out[suffix] = {"revenue": total([store["revenue"]] + ([w["revenue"]] if wolt else [])),
+                       "receipts": total([store["receipts"]] + ([w["orders"]] if wolt else []))}
+    return out
 
 
 def empty_hours(branch: str, today: dict, normal: dict) -> list:

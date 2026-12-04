@@ -7,7 +7,7 @@ Usage:
   uv run python src/tema_ops/daily_report/run.py                          (yesterday)
   uv run python src/tema_ops/daily_report/run.py --period week            (last week, Mon–Sun; month: last month)
   uv run python src/tema_ops/daily_report/run.py --day 2026-11-30 --no-ai   (code lines only, no Gemini)
-  uv run python src/tema_ops/daily_report/run.py --day 2026-11-30 --light   (white PDF instead of black)
+  uv run python src/tema_ops/daily_report/run.py --day 2026-11-30 --dark    (black PDF instead of white)
 """
 import argparse
 import datetime
@@ -42,13 +42,13 @@ def main():
                         help="the day, or the week's / month's first day; default: the last complete one")
     parser.add_argument("--reports", type=Path, default=Path("reports"), help="the folder with daily/ weekly/ monthly/")
     parser.add_argument("--no-ai", action="store_true", help="only the code lines, no Gemini call")
-    parser.add_argument("--light", action="store_true", help="white PDF instead of black")
+    parser.add_argument("--dark", action="store_true", help="black PDF instead of white")
     parser.add_argument("--send", action="store_true", help="send the PDF and message on WhatsApp (send.py)")
     args = parser.parse_args()
     today = datetime.date.today()
     day = args.day or (today - datetime.timedelta(days=1) if args.period == "day" else periods.last_complete(args.period, today))
     print(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} {args.period} report for {day}")
-    numbers = make(day, args.reports / FOLDERS[args.period], ai=not args.no_ai, dark=pdf.DARK and not args.light,
+    numbers = make(day, args.reports / FOLDERS[args.period], ai=not args.no_ai, dark=pdf.DARK or args.dark,
                    period=args.period)
     print(numbers["message"])
     if numbers["message_notes"]:

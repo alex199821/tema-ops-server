@@ -5,14 +5,14 @@ It only shows numbers that day_numbers.py and flags.py worked out: code formats 
 - Page 1: what changed (the same flags as the message, with exact numbers), store, Wolt, bad reviews.
 - Page 2: Tema's food and coffee. Page 3: Tema's drinks and the bought-in drinks.
   A product gets a table row if it normally sells more than 10 a day; the rest go on one line under it.
-- DARK = True gives the black pages, False the white ones (or --light on the command line).
+- DARK = False gives the white pages (the owner's choice, 4 Dec 2026), True the black ones (or --dark).
 
 WeasyPrint turns the HTML template (assets/daily.html) into the PDF. It needs Pango on the machine
 (Homebrew on a Mac, apt on the server). The fonts are in fonts/ (Archivo, Bowlby One, Noto Sans Georgian).
 
 Usage (from the saved day file, no database, no AI):
   uv run python src/tema_ops/daily_report/pdf.py --day 2026-11-30            (reports/daily/2026-11-30.pdf)
-  uv run python src/tema_ops/daily_report/pdf.py --day 2026-11-30 --light
+  uv run python src/tema_ops/daily_report/pdf.py --day 2026-11-30 --dark
 """
 import argparse
 import datetime
@@ -28,7 +28,7 @@ from tema_ops.daily_report.day_numbers import combined
 from tema_ops.daily_report.flags import MAX_LINES, OWN_NAMES, without
 from tema_ops.daily_report.text import MONTHS, WEEKDAYS, date_range
 
-DARK = True  # True: black pages (the default); False: white pages
+DARK = False  # False: white pages (the default since 4 Dec 2026); True: black pages
 
 HERE = Path(__file__).parent
 TABLE_MIN = 10  # a product gets a table row if it normally sells more than this a day
@@ -316,9 +316,10 @@ def context(numbers: dict, dark: bool = DARK) -> dict:
         "compare_note": (f"% — შედარება {t['compare']}. "
                          "დახურული დღეები არ ითვლება. „—“ = შესადარებელი მონაცემი არ არის."),
         "lines": [flag_line(f, numbers) for f in flags],
-        # the whole revenue in its own block, above the branches (layout A, the owner's choice 4 Dec 2026);
-        # receipts and the average receipt are in the branch table's total rows
-        "total": stat("სულ · ფილიალები + Wolt", "revenue", money, combined(numbers), numbers),
+        # the whole business in its own block, above the branches (layout A, the owner's choice 4 Dec 2026):
+        # revenue and receipts, store + Wolt (Wolt orders count as receipts)
+        "total": [stat("სულ შემოსავალი · ფილიალები + Wolt", "revenue", money, combined(numbers), numbers),
+                  stat("სულ ჩეკები · ფილიალები + Wolt შეკვეთები", "receipts", count, combined(numbers), numbers)],
         "store_rows": table_rows(store, numbers, store_cells),
         "branch_note": new_branch_note(numbers),
         "wolt_rows": table_rows(wolt, numbers, wolt_cells) if wolt["branches"] else [],
@@ -352,10 +353,10 @@ def main():
     parser.add_argument("--day", type=datetime.date.fromisoformat,
                         default=datetime.date.today() - datetime.timedelta(days=1), help="default: yesterday")
     parser.add_argument("--reports", type=Path, default=Path("reports/daily"), help="where the day JSON files are")
-    parser.add_argument("--light", action="store_true", help="white pages instead of black")
+    parser.add_argument("--dark", action="store_true", help="black pages instead of white")
     args = parser.parse_args()
     numbers = json.loads((args.reports / f"{args.day}.json").read_text(encoding="utf-8"))
-    print(render(numbers, args.reports / f"{args.day}.pdf", dark=DARK and not args.light))
+    print(render(numbers, args.reports / f"{args.day}.pdf", dark=DARK or args.dark))
 
 
 if __name__ == "__main__":
