@@ -223,6 +223,11 @@ def wolt_cells(x: dict) -> list:
             change(x["orders"]["change"]), f"{x['good']} / {x['bad']}"]
 
 
+def shift_cells(x: dict) -> list:
+    return [money(x["day"]["today"]), change(x["day"]["change"]), money(x["night"]["today"]),
+            change(x["night"]["change"])]
+
+
 def new_branch_note(numbers: dict) -> str:
     parts = []
     for b in numbers["new_branches"]:
@@ -245,41 +250,107 @@ def new_branch_note(numbers: dict) -> str:
 
 
 CHART_W, CHART_H = 499, 100  # pt: the whole column
+SMALL_H, SMALL_GAP = 64, 8     # pt: the small charts side by side, one per branch
 
 
-def line_chart(values: list, labels: list, normal: float | None, low: float, high: float, c: dict) -> str:
-    """The average rating over the last periods as a line chart (inline SVG, no colour: the trend is what
-    matters), from low to high. The last point = this period, bigger and with its value; the dashed line
-    = the normal."""
-    left, right, top, bottom = 18, 18, 14, 14  # right: room for half of the last label ("11.2026")
-    w, h = CHART_W - left - right, CHART_H - top - bottom
+def nice_ticks(low: float, high: float) -> list:
+    """Round values between low and high for a small chart's grid, so you can read between which numbers the
+    line moves: the roundest step that gives at least 2 of them (2 700–4 050 -> 3 000, 4 000)."""
+    unit = 10 ** math.floor(math.log10(high - low))
+    for step in (unit * k for k in (5, 2.5, 2, 1, 0.5, 0.25, 0.2, 0.1)):
+        first = math.ceil(low / step) * step
+        ticks = [first + i * step for i in range(int((high - first) / step + 1e-9) + 1)]
+        if len(ticks) >= 2:
+            return ticks
+    return [low, high]
+
+
+def line_chart(values: list, labels: list, c: dict, low: float, high: float, normal: float | None = None,
+               width: float = CHART_W, height: float = CHART_H, fmt=lambda v: f"{v:.2f}", small: bool = False) -> str:
+    """A number over the last periods as a line chart (inline SVG, no colour: the trend is what matters),
+    from low to high. None = no number for that period (a branch not open yet): the line starts later.
+    The last point = this period, bigger and with its value; the dashed line = the normal.
+    small = one of several side by side: a grid at round values (nice_ticks, written like 30 000), no value
+    labels (the first and last value go above the chart), only the first and last period labelled."""
+    left, right, top, bottom = (30, 3, 5, 12) if small else (18, 18, 14, 14)  # 30: "140 000"; 18: "11.2026"
+    w, h = width - left - right, height - top - bottom
 
     def at(v):
         return top + h - h * (v - low) / (high - low)
 
-    x = [left + (w * i / (len(values) - 1) if len(values) > 1 else w / 2) for i in range(len(values))]
-    y = [at(v) for v in values]
+    xs = [left + (w * i / (len(values) - 1) if len(values) > 1 else w / 2) for i in range(len(values))]
+    points = [(x, at(v), v) for x, v in zip(xs, values) if v is not None]
     font = 'font-family="Archivo, NotoGeo" font-size="7"'
-    out = [f'<svg width="{CHART_W}pt" height="{CHART_H}pt" viewBox="0 0 {CHART_W} {CHART_H}">']
-    for tick in (low, (low + high) / 2, high):  # recessive grid with its values
+    out = [f'<svg width="{width}pt" height="{height}pt" viewBox="0 0 {width} {height}">']
+    for tick in nice_ticks(low, high) if small else (low, (low + high) / 2, high):  # recessive grid with values
         out.append(f'<line x1="{left}" x2="{left + w}" y1="{at(tick):.1f}" y2="{at(tick):.1f}" stroke="{c["border"]}" '
                    'stroke-width="0.5"/>')
-        out.append(f'<text x="{left - 4}" y="{at(tick) + 2.5:.1f}" text-anchor="end" fill="{c["secondary"]}" {font}>'
-                   f'{tick:g}</text>')
+        out.append(f'<text x="{left - 4}" y="{at(tick) + 2.5:.1f}" text-anchor="end" fill="{c["secondary"]}" '
+                   f'font-family="Archivo, NotoGeo" font-size="{6.5 if small else 7}">'
+                   f'{count(tick) if small else f"{tick:g}"}</text>')
     if normal is not None:
         out.append(f'<line x1="{left}" x2="{left + w}" y1="{at(normal):.1f}" y2="{at(normal):.1f}" '
                    f'stroke="{c["secondary"]}" stroke-width="1" stroke-dasharray="3 2"/>')
-    out.append(f'<polyline points="{" ".join(f"{a:.1f},{b:.1f}" for a, b in zip(x, y))}" fill="none" '
+    out.append(f'<polyline points="{" ".join(f"{x:.1f},{y:.1f}" for x, y, _ in points)}" fill="none" '
                f'stroke="{c["text"]}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>')
-    for i, (a, b) in enumerate(zip(x, y)):
-        last = i == len(x) - 1
-        out.append(f'<circle cx="{a:.1f}" cy="{b:.1f}" r="{3.5 if last else 2}" fill="{c["text"]}" '
-                   f'stroke="{c["page"]}" stroke-width="{1.5 if last else 0.75}"/>')
-        out.append(f'<text x="{a:.1f}" y="{top + h + 10}" text-anchor="middle" fill="{c["secondary"]}" {font}>{labels[i]}</text>')
-    above = min(y[-1], at(normal) if normal is not None else y[-1]) - 6  # over the dashed line, not on it
-    out.append(f'<text x="{x[-1]:.1f}" y="{above:.1f}" text-anchor="middle" fill="{c["text"]}" '
-               f'font-family="Archivo" font-weight="800" font-size="8">{values[-1]:.2f}</text>')
+    for i, (x, y, _) in enumerate(points):
+        last = i == len(points) - 1
+        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{(2.5 if small else 3.5) if last else (1.5 if small else 2)}" '
+                   f'fill="{c["text"]}" stroke="{c["page"]}" stroke-width="{1.5 if last else 0.75}"/>')
+    for i, x in enumerate(xs):
+        if small and 0 < i < len(xs) - 1:
+            continue
+        anchor = "middle" if not small else "start" if i == 0 else "end"
+        out.append(f'<text x="{x:.1f}" y="{top + h + 10}" text-anchor="{anchor}" fill="{c["secondary"]}" {font}>'
+                   f'{labels[i]}</text>')
+    if not small:
+        x, y, v = points[-1]
+        above = min(y, at(normal) if normal is not None else y) - 6  # over the dashed line, not on it
+        out.append(f'<text x="{x:.1f}" y="{above:.1f}" text-anchor="middle" fill="{c["text"]}" '
+                   f'font-family="Archivo, NotoGeo" font-weight="800" font-size="8">{fmt(v)}</text>')
     return "".join(out) + "</svg>"
+
+
+def trend_charts(numbers: dict, part: str, c: dict) -> dict | None:
+    """The week's / month's small line charts over the last 8 periods (periods.trends): part = "total" (store
+    + Wolt: all branches, and without the new ones), "store" or "wolt" (one chart per branch). One % scale
+    in a row: each chart spans ± the same % around its own average, so the same slope is the same change
+    everywhere (from 0, a −20% slide looked flat). A line with fewer than 2 periods is left out."""
+    trend = numbers.get("trend")
+    if not trend or not numbers.get("period"):
+        return None
+    week = numbers["period"]["kind"] == "week"
+    labels = [f"{datetime.date.fromisoformat(s):{'%d.%m' if week else '%m.%Y'}}" for s in trend["periods"]]
+    if part == "total":
+        total = trend.get("total") or {}
+        rows = [("სულ, ყველა ფილიალი", total.get("all"))]
+        if total.get("without_new"):
+            rows.append((f"სულ, {without_text(numbers)}", total["without_new"]))
+    else:
+        rows = [(label(b, numbers), trend[part][b]) for b in branch_order(numbers) if b in trend[part]]
+    rows = [(name, values) for name, values in rows if values and sum(v is not None for v in values) >= 2]
+    if not rows:
+        return None
+    width = round((CHART_W - SMALL_GAP * (len(rows) - 1)) / len(rows), 1)
+    n, one = len(trend["periods"]), "კვირა" if week else "თვე"
+    known = {b: [v for v in values if v is not None] for b, values in rows}
+    mean = {b: sum(v) / len(v) for b, v in known.items()}
+    spread = max(0.2, math.ceil(10 * max(abs(v / mean[b] - 1) for b in known for v in known[b])) / 10)
+    what = {"total": "სულ შემოსავალი · ფილიალები + Wolt", "store": "შემოსავალი ადგილზე",
+            "wolt": "Wolt-ის შემოსავალი"}[part]
+    note = {"total": f"მასშტაბი: ±{spread:.0%} საშუალოდან."
+                     + ("" if week else " თვეები გათანაბრებულია ამ თვის დღეების რაოდენობაზე."),
+            "store": f"ყველა გრაფიკს ერთი მასშტაბი აქვს (±{spread:.0%} ფილიალის საშუალოდან): ერთნაირი დახრა = "
+                     f"ერთნაირი ცვლილება. ფილიალი ჩანს პირველი სრული {one}დან.",
+            "wolt": f"მასშტაბი: ±{spread:.0%} ფილიალის საშუალოდან."}[part]
+    return {"title": f"{what}, ბოლო {n} {one}",
+            "note": note,
+            "charts": [{"name": b, "cell": width + (SMALL_GAP if i < len(rows) - 1 else 0),
+                        "ends": f"{money(known[b][0])} → {money(known[b][-1])}",  # not "values": Jinja
+                        # would read dict.values
+                        "svg": line_chart(values, labels, c, mean[b] * (1 - spread), mean[b] * (1 + spread),
+                                          width=width, height=SMALL_H, small=True)}
+                       for i, (b, values) in enumerate(rows)]}
 
 
 def ratings_chart(numbers: dict, c: dict) -> dict | None:
@@ -297,7 +368,7 @@ def ratings_chart(numbers: dict, c: dict) -> dict | None:
     before = min(4, len(trend["periods"]) - 1)
     usual = f"ჩვეულებრივ: {normal:.2f}. " if normal is not None else ""
     return {"title": f"Wolt-ის საშუალო შეფასება {by} მიხედვით",
-            "svg": line_chart(values, labels, normal, low, 5, c),
+            "svg": line_chart(values, labels, c, low, 5, normal),
             "note": (f"{usual}ბოლო წერტილი — ეს {one}; წყვეტილი ხაზი — ჩვეულებრივ (წინა {before} {of} ყველა "
                      f"შეფასება ერთად). {one} ნაჩვენებია პირველი დღით.")}
 
@@ -381,6 +452,10 @@ def context(numbers: dict, dark: bool = DARK) -> dict:
                   stat("სულ ჩეკები · ფილიალები + Wolt შეკვეთები", "receipts", count, combined(numbers), numbers)],
         "store_rows": table_rows(store, numbers, store_cells),
         "branch_note": new_branch_note(numbers),
+        "shift_rows": table_rows(store["shifts"], numbers, shift_cells) if store.get("shifts") else [],
+        "total_trend": trend_charts(numbers, "total", c),
+        "store_trend": trend_charts(numbers, "store", c),
+        "wolt_trend": trend_charts(numbers, "wolt", c),
         "wolt_rows": table_rows(wolt, numbers, wolt_cells) if wolt["branches"] else [],
         "ratings": ratings_chart(numbers, c),
         "bad_reviews": [bad_review(r) for r in wolt.get("bad_ratings", [])],

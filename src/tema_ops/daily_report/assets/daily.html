@@ -4,6 +4,15 @@
 <span class="chg {{ x.dir|lower }}"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="{{ c[x.dir|lower] }}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">{{ icons[x.dir]|safe }}</svg>{{ x.text }}</span>
 {%- else -%}<span class="dash">—</span>{%- endif -%}
 {%- endmacro -%}
+{%- macro trend(t) -%}
+{%- if t %}
+  <div class="block">
+    <p class="rt">{{ t.title }}</p>
+    <table class="sm"><tr>{% for ch in t.charts %}<td style="width:{{ ch.cell }}pt"><p class="sm-name">{{ ch.name }}</p><p class="sm-values">{{ ch.ends }}</p>{{ ch.svg|safe }}</td>{% endfor %}</tr></table>
+    {% if t.note %}<p class="small">{{ t.note }}</p>{% endif %}
+  </div>
+{%- endif %}
+{%- endmacro -%}
 {%- macro rest_line(rest) -%}
 <p class="rest"><span class="rest-label">ნაკლებად გაყიდვადი (ცალი, ყველა ფილიალი):</span>
 {%- for name, n in rest %} {{ name }} <b>{{ n }}</b>{% if not loop.last %} ·{% endif %}{% endfor %}</p>
@@ -106,9 +115,14 @@ table.t tr.first-total { border-top: 1pt solid {{ c.text }}; }
 .store-note { margin-top: 8pt; }
 
 /* reviews */
-.ratings { margin-top: 10pt; break-inside: avoid; }
+.block { margin-top: 12pt; break-inside: avoid; }  /* a small table or chart with its title */
 .keep { break-inside: avoid; }  /* a heading and its table on one page */
-.ratings .rt { font-weight: 600; font-size: 9pt; line-height: 12pt; }
+.rt { font-weight: 600; font-size: 9pt; line-height: 12pt; margin-bottom: 4pt; }
+.rt-note { font-weight: 400; font-size: 8pt; color: {{ c.secondary }}; margin-left: 6pt; }
+table.sm { width: 499pt; border-collapse: collapse; table-layout: fixed; }
+table.sm td { vertical-align: top; padding: 0; }
+.sm-name { font-size: 8pt; line-height: 11pt; color: {{ c.secondary }}; }
+.sm-values { font-weight: 600; font-size: 8pt; line-height: 11pt; }
 .review { margin-top: 8pt; }
 .review b { font-family: NotoGeo; font-weight: 700; }
 .star { width: 8pt; height: 8pt; vertical-align: -0.5pt; }
@@ -154,6 +168,7 @@ table.t tr.first-total { border-top: 1pt solid {{ c.text }}; }
       {% endfor %}
     </tr></table>
   </div>
+  {{ trend(total_trend) }}
 </section>
 
 <section>
@@ -169,6 +184,22 @@ table.t tr.first-total { border-top: 1pt solid {{ c.text }}; }
     {% endfor %}
   </table>
   <p class="small store-note">{{ branch_note }}</p>
+  {% if shift_rows %}
+  <div class="block">
+    <p class="rt">დღე და ღამე<span class="rt-note">დღე 09:00–21:00 · ღამე 21:00–09:00 · ადგილზე</span></p>
+    <table class="t">
+      <colgroup><col style="width:140pt"><col style="width:95pt"><col style="width:85pt"><col style="width:95pt"><col style="width:84pt"></colgroup>
+      <tr class="head"><th>ფილიალი</th><th>დღე</th><th>ცვლილება</th><th>ღამე</th><th>ცვლილება</th></tr>
+      {% for r in shift_rows %}
+      <tr class="{% if r.total %}total{% endif %}{% if r.first_total %} first-total{% endif %}">
+        <td class="name">{{ r.cells[0] }}</td><td>{{ r.cells[1] }}</td><td>{{ chg(r.cells[2]) }}</td>
+        <td>{{ r.cells[3] }}</td><td>{{ chg(r.cells[4]) }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% endif %}
+  {{ trend(store_trend) }}
 </section>
 
 <section>
@@ -186,8 +217,9 @@ table.t tr.first-total { border-top: 1pt solid {{ c.text }}; }
     {% endfor %}
   </table>
   </div>
+  {{ trend(wolt_trend) }}
   {% if ratings %}
-  <div class="ratings">
+  <div class="block">
     <p class="rt">{{ ratings.title }}</p>{{ ratings.svg|safe }}
     <p class="small">{{ ratings.note }}</p>
   </div>
